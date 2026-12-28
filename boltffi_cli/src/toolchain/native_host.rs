@@ -120,7 +120,7 @@ impl NativeHostToolchain {
     ) -> Result<Vec<(JavaHostTarget, Self)>> {
         let current_host = JavaHostTarget::current().ok_or_else(|| CliError::CommandFailed {
             command:
-                "JVM packaging is only supported on darwin-arm64, darwin-x86_64, linux-x86_64, linux-aarch64, and windows-x86_64 hosts".to_string(),
+                "JVM packaging is only supported on darwin-arm64, darwin-x86_64, linux-x86_64, linux-aarch64, windows-x86_64, and windows-aarch64 hosts".to_string(),
             status: None,
         })?;
 
