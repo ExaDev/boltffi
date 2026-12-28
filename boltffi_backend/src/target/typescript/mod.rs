@@ -682,6 +682,15 @@ mod tests {
                     Ok(left / right)
                 }
 
+                #[data]
+                pub enum VagueError {
+                    Told { message: String },
+                    Silent { message: Option<String> },
+                }
+
+                #[export]
+                pub fn vague_value(value: String) -> Result<i32, VagueError> { Ok(1) }
+
                 #[export]
                 pub fn parse_value(value: String) -> Result<i32, ParseError> { Ok(1) }
 
@@ -1716,6 +1725,10 @@ mod tests {
                 .contains(r#"super("message" in value ? value.message : "ParseError");"#)
         );
         assert!(browser.contents().contains("super(value.message);"));
+        assert!(
+            browser.contents().contains(r#"super("VagueError");"#),
+            "a message that can be absent is no message"
+        );
         assert!(
             browser
                 .contents()

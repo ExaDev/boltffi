@@ -171,7 +171,7 @@ impl Data {
             .iter()
             .flat_map(|variant| &variant.fields)
             .map(|field| field.key.is_message(&field.ty))
-            .try_fold(false, |found, message| Some(found || message?))
+            .try_fold(false, |found, message| Some(message? || found))
             .unwrap_or(false)
     }
 
