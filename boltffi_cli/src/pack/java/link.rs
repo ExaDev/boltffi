@@ -893,6 +893,9 @@ pub(crate) fn extract_library_filenames(output: &str) -> Vec<String> {
         .collect()
 }
 
+/// Finds the static library among the file names rustc reports.
+///
+/// Cargo adds a hash to the name when the crate builds no `cdylib`, and then links the file under its plain name into the profile directory.
 pub(crate) fn select_windows_static_library_filename(
     artifact_name: &str,
     filenames: &[String],
@@ -900,10 +903,19 @@ pub(crate) fn select_windows_static_library_filename(
     let msvc_name = format!("{artifact_name}.lib");
     let gnu_name = format!("lib{artifact_name}.a");
 
+    let plain = |filename: &str| {
+        let (stem, extension) = filename.rsplit_once('.')?;
+        let (name, hash) = stem.rsplit_once('-')?;
+        hash.chars()
+            .all(|digit| digit.is_ascii_hexdigit())
+            .then(|| format!("{name}.{extension}"))
+    };
+
     filenames
         .iter()
-        .find(|filename| *filename == &msvc_name || *filename == &gnu_name)
-        .cloned()
+        .flat_map(|filename| [Some(filename.clone()), plain(filename)])
+        .flatten()
+        .find(|filename| *filename == msvc_name || *filename == gnu_name)
 }
 
 pub(crate) fn link_search_path_flags(link_search_paths: &[String]) -> Vec<String> {
@@ -2273,6 +2285,22 @@ mod tests {
         .expect("expected windows staticlib filename");
 
         assert_eq!(filename, "demo.lib");
+    }
+
+    #[test]
+    fn selects_the_plain_name_of_a_windows_static_library_with_a_hash() {
+        ["demo.lib", "libdemo.a"].iter().for_each(|expected| {
+            let (stem, extension) = expected.split_once('.').expect("extension");
+            let filename = select_windows_static_library_filename(
+                "demo",
+                &[
+                    "libdemo-0b1a2c3d4e5f6071.rlib".to_string(),
+                    format!("{stem}-0b1a2c3d4e5f6071.{extension}"),
+                ],
+            );
+
+            assert_eq!(filename.as_deref(), Some(*expected));
+        });
     }
 
     #[test]
