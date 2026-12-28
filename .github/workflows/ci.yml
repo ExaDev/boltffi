@@ -335,6 +335,41 @@ jobs:
           docker run --rm --init --ipc=host -v "$GITHUB_WORKSPACE:/w" -w /w/examples/platforms/wasm \
             "mcr.microsoft.com/playwright:v$version-noble" npm run test:browser
 
+  node-api:
+    name: Node-API (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          # caching handled by Swatinem/rust-cache below
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          cache-bin: false
+          prefix-key: v1-rust
+          key: node-api-${{ matrix.os }}
+      # The oldest Node.js version that is still maintained.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: npm install -g typescript
+      - run: ./examples/platforms/node/test-demo.sh node-api
+      # One addon runs on every later version.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - run: ./examples/platforms/node/test-demo.sh node-api --test
+
   csharp-windows-arm64:
     name: C# Windows x64 + ARM64 package
     runs-on: windows-2025
