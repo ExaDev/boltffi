@@ -21,6 +21,16 @@ impl PropertyKey {
         }
     }
 
+    /// The key of a field in the payload of an enum variant, where `tag` names the variant.
+    pub fn from_variant_field(field: &FieldKey) -> Result<Self> {
+        match Self::from_field(field)? {
+            Self::Named(name) if name == Identifier::known("tag") => {
+                Ok(Self::Named(Identifier::known("_tag")))
+            }
+            key => Ok(key),
+        }
+    }
+
     pub fn access(&self, receiver: Expression) -> Result<Expression> {
         match self {
             Self::Named(identifier) => Ok(Expression::property(receiver, identifier.clone())),

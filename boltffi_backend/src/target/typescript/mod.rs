@@ -168,6 +168,8 @@ impl sealed::HostBackend for TypeScriptHost {}
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use boltffi_ast::PackageInfo;
     use boltffi_binding::{Bindings, Wasm32, lower};
 
@@ -778,6 +780,24 @@ mod tests {
         lower::<Wasm32>(&boltffi_testing::compiled(source)).expect("source lowers")
     }
 
+    fn module(source: &str) -> String {
+        let source = boltffi_test_source::scan_file(
+            syn::parse_str(source).expect("valid source"),
+            PackageInfo::new("demo", None),
+        )
+        .expect("source scans");
+        TypeScriptHost::new("demo")
+            .expect("module name")
+            .into_target()
+            .render(&lower::<Wasm32>(&boltffi_testing::compiled(source)).expect("source lowers"))
+            .expect("TypeScript target renders")
+            .files()
+            .iter()
+            .find(|file| file.path().as_path() == Path::new("demo.ts"))
+            .map(|file| file.contents().to_owned())
+            .expect("browser module")
+    }
+
     #[test]
     fn ordered_maps_cross_like_hash_maps() {
         let render = |map: &str| {
@@ -797,6 +817,31 @@ mod tests {
         };
 
         assert_eq!(render("BTreeMap"), render("HashMap"));
+    }
+
+    #[test]
+    fn a_payload_field_named_tag_leaves_the_tag_of_its_enum_alone() {
+        let module = module(
+            "#[data] pub enum Group { Fixed { tag: Option<String> } }
+
+            #[export] pub fn echo(group: Group) -> Group { group }",
+        );
+
+        assert!(module.contains(r#"{ readonly tag: "Fixed"; readonly _tag: string | null }"#));
+        assert!(module.contains("value._tag"));
+        assert!(module.contains(r#"return { tag: "Fixed", _tag: "#));
+    }
+
+    #[test]
+    fn strict_mode_names_are_escaped() {
+        let module = module(
+            "#[data] pub struct Command { pub arguments: Vec<String> }
+
+            #[export] pub fn run(arguments: Command, eval: u32) -> u32 { eval }",
+        );
+
+        assert!(module.contains("readonly _arguments: "));
+        assert!(module.contains("run(_arguments: Command, _eval: number)"));
     }
 
     #[test]

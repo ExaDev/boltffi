@@ -19,6 +19,7 @@ pub struct Syntax;
 
 impl LanguageSyntax for Syntax {
     const KEYWORDS: &'static [&'static str] = &[
+        "arguments",
         "await",
         "break",
         "case",
@@ -32,6 +33,7 @@ impl LanguageSyntax for Syntax {
         "do",
         "else",
         "enum",
+        "eval",
         "export",
         "extends",
         "false",

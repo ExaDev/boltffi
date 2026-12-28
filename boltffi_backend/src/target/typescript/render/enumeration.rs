@@ -178,7 +178,7 @@ impl DataVariant {
             .map(|field| {
                 field
                     .write()
-                    .size_with(&mut Sizer::new(value.clone(), context))
+                    .size_with(&mut Sizer::new(value.clone(), context).in_variant())
             })
             .collect::<Result<Vec<_>>>()?
             .into_iter()
@@ -187,9 +187,9 @@ impl DataVariant {
         let writes = fields
             .iter()
             .flat_map(|field| {
-                field
-                    .write()
-                    .render_with(&mut Writer::new(writer.clone(), value.clone(), context))
+                field.write().render_with(
+                    &mut Writer::new(writer.clone(), value.clone(), context).in_variant(),
+                )
             })
             .collect::<Result<Vec<_>>>()?
             .into_iter()
@@ -215,7 +215,7 @@ impl DataVariant {
 impl DataField {
     fn new(field: &EncodedFieldDecl, context: &RenderContext<Wasm32>) -> Result<Self> {
         Ok(Self {
-            key: PropertyKey::from_field(field.key())?,
+            key: PropertyKey::from_variant_field(field.key())?,
             ty: Type::from_ref(field.ty(), context)?,
         })
     }
@@ -228,7 +228,7 @@ impl DataRead {
         context: &RenderContext<Wasm32>,
     ) -> Result<Self> {
         Ok(Self {
-            key: PropertyKey::from_field(field.key())?,
+            key: PropertyKey::from_variant_field(field.key())?,
             value: field
                 .read()
                 .render_with(&mut Reader::new(reader.clone(), context))?

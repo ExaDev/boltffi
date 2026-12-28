@@ -14,6 +14,7 @@ pub struct ValueExpression {
     value: ValueRef,
     current: Expression,
     defaults: RecordDefaults,
+    variant: bool,
 }
 
 impl RecordDefaults {
@@ -37,6 +38,7 @@ impl ValueExpression {
             value: value.clone(),
             current,
             defaults: RecordDefaults::default(),
+            variant: false,
         }
     }
 
@@ -45,12 +47,18 @@ impl ValueExpression {
         self
     }
 
+    /// Says whether the current value is a variant of an enum.
+    pub fn in_variant(mut self, variant: bool) -> Self {
+        self.variant = variant;
+        self
+    }
+
     pub fn binder(binder: BinderId) -> Result<Identifier> {
         Identifier::parse(format!("__boltffiValue{}", binder.raw()))
     }
 
     pub fn render(self) -> Result<Expression> {
-        let defaulted_root = matches!(self.value.root(), ValueRoot::SelfValue);
+        let self_root = matches!(self.value.root(), ValueRoot::SelfValue);
         let root = match self.value.root() {
             ValueRoot::SelfValue => self.current,
             ValueRoot::Named(name) => Expression::identifier(Name::new(name).identifier()?),
@@ -61,8 +69,13 @@ impl ValueExpression {
             .iter()
             .enumerate()
             .try_fold(root, |value, (index, field)| {
-                let value = PropertyKey::from_field(field)?.access(value)?;
-                match defaulted_root && index == 0 {
+                let own = self_root && index == 0;
+                let key = match own && self.variant {
+                    true => PropertyKey::from_variant_field(field)?,
+                    false => PropertyKey::from_field(field)?,
+                };
+                let value = key.access(value)?;
+                match own {
                     true => Ok(self
                         .defaults
                         .get(field)?

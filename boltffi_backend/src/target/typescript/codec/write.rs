@@ -28,6 +28,7 @@ pub struct Writer<'context> {
     writer: Identifier,
     current: Expression,
     defaults: RecordDefaults,
+    variant: bool,
     context: &'context RenderContext<'context, Wasm32>,
 }
 
@@ -41,6 +42,7 @@ impl<'context> Writer<'context> {
             writer,
             current,
             defaults: RecordDefaults::default(),
+            variant: false,
             context,
         }
     }
@@ -55,13 +57,21 @@ impl<'context> Writer<'context> {
             writer,
             current,
             defaults,
+            variant: false,
             context,
         }
+    }
+
+    /// Takes the current value as a variant of an enum.
+    pub fn in_variant(mut self) -> Self {
+        self.variant = true;
+        self
     }
 
     fn value(&self, value: &ValueRef) -> Result<Expression> {
         ValueExpression::new(value, self.current.clone())
             .with_defaults(&self.defaults)
+            .in_variant(self.variant)
             .render()
     }
 

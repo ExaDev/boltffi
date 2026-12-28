@@ -27,6 +27,7 @@ pub struct SizeExpression {
 pub struct Sizer<'context> {
     current: Expression,
     defaults: RecordDefaults,
+    variant: bool,
     context: &'context RenderContext<'context, Wasm32>,
 }
 
@@ -35,6 +36,7 @@ impl<'context> Sizer<'context> {
         Self {
             current,
             defaults: RecordDefaults::default(),
+            variant: false,
             context,
         }
     }
@@ -47,13 +49,21 @@ impl<'context> Sizer<'context> {
         Self {
             current,
             defaults,
+            variant: false,
             context,
         }
+    }
+
+    /// Takes the current value as a variant of an enum.
+    pub fn in_variant(mut self) -> Self {
+        self.variant = true;
+        self
     }
 
     fn value(&self, value: &ValueRef) -> Result<Expression> {
         ValueExpression::new(value, self.current.clone())
             .with_defaults(&self.defaults)
+            .in_variant(self.variant)
             .render()
     }
 
@@ -249,7 +259,9 @@ impl CodecSize for Sizer<'_> {
             Some(SizeKind::Primitive(primitive)) => Ok(SizeExpression::dynamic(
                 Expression::integer(4).add(
                     Expression::property(
-                        ValueExpression::new(value, self.current.clone()).render()?,
+                        ValueExpression::new(value, self.current.clone())
+                            .in_variant(self.variant)
+                            .render()?,
                         Identifier::known("length"),
                     )
                     .multiply(Expression::integer(primitive.byte_size::<Wasm32>().get())),
