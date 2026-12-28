@@ -158,7 +158,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         *)
             printf 'Unknown argument: %s\n' "$1" >&2
-            printf 'Usage: %s [--platform <apple|kotlin|java|csharp|wasm|python|dart|c|ruby|node-api>] [--python <interpreter>] [--ruby <interpreter>] [--host-defaults]\n' "$0" >&2
+            printf 'Usage: %s [--platform <apple|kotlin|java|csharp|wasm|python|dart|c|ruby|node-api|node-ffi>] [--python <interpreter>] [--ruby <interpreter>] [--host-defaults]\n' "$0" >&2
             exit 2
             ;;
     esac
@@ -222,7 +222,7 @@ for selected_platform in "${selected_platforms[@]}"; do
                 run_step "ruby fixture" "$ruby_dir/test-fixture.sh"
             fi
             ;;
-        node-api)
+        node-api | node-ffi)
             run_step "$selected_platform demo" "$node_dir/test-demo.sh" "$selected_platform"
             ;;
         *)

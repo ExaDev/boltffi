@@ -39,6 +39,8 @@ pub(crate) struct NodeTarget {
     loader: &'static str,
     /// The runtime modules this target needs besides the common ones.
     runtime: &'static [&'static str],
+    /// Whether `node:ffi` can call the library.
+    node_ffi: bool,
     /// Whether the library is a Node-API addon.
     node_api: bool,
     /// The Node.js versions the package runs on.
@@ -53,15 +55,32 @@ impl NodeTarget {
         command: "node-api",
         loader: "node-api",
         runtime: &["node-api.ts"],
+        node_ffi: false,
         node_api: true,
         engines: ">=22",
     };
 
-    pub(crate) const ALL: &'static [Self] = &[Self::NODE_API];
+    /// A shared library, which Node.js calls through `node:ffi`.
+    pub(crate) const NODE_FFI: Self = Self {
+        target: Target::NodeFfi,
+        section: TargetSection::NodeFfi,
+        command: "node-ffi",
+        loader: "node-ffi",
+        runtime: &["node-ffi.ts", "node-ffi-pump.ts"],
+        node_ffi: true,
+        node_api: false,
+        engines: ">=26.1",
+    };
+
+    pub(crate) const ALL: &'static [Self] = &[Self::NODE_API, Self::NODE_FFI];
 
     fn host(self, config: &Config, artifact_name: &str) -> Result<NodeHost> {
         let host = NodeHost::new(config.node_module_name(self), self.loader, artifact_name)
             .map_err(|error| self.error(error))?;
+        let host = match self.node_ffi {
+            true => host.node_ffi(),
+            false => host,
+        };
         Ok(match self.node_api {
             true => host.node_api(),
             false => host,

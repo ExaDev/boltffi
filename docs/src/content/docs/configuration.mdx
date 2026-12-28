@@ -657,7 +657,7 @@ runtime_identifiers = ["osx-arm64", "linux-x64", "win-x64", "win-arm64"]
 
 ## Node.js Configuration
 
-The `[targets.node_api]` section controls the experimental Node-API addon and its npm package:
+Each experimental Node.js target has a section of its own: `[targets.node_api]` for a Node-API addon and `[targets.node_ffi]` for a library that `node:ffi` loads. They take the same keys:
 
 ```toml
 [targets.node_api]
@@ -673,7 +673,7 @@ license = "MIT"
 repository = "https://github.com/example/mylib"
 ```
 
-`host_targets` accepts the names that `[targets.java.jvm]` accepts. All keys but `enabled` are optional. See [Node.js packaging](/docs/packaging#nodejs-experimental).
+`host_targets` accepts the names that `[targets.java.jvm]` accepts. All keys but `enabled` are optional. `output` defaults to `dist/node-api` and `dist/node-ffi`. See [Node.js packaging](/docs/packaging#nodejs-experimental).
 
 ## WASM Configuration
 

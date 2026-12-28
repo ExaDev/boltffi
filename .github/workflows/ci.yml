@@ -370,6 +370,45 @@ jobs:
           node-version: '26'
       - run: ./examples/platforms/node/test-demo.sh node-api --test
 
+  node-ffi:
+    name: node:ffi (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          # caching handled by Swatinem/rust-cache below
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          cache-bin: false
+          prefix-key: v1-rust
+          key: node-ffi-${{ matrix.os }}
+      # The first version with node:ffi, which is behind a flag there.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.1.0'
+      - run: npm install -g typescript
+      - run: ./examples/platforms/node/test-demo.sh node-ffi --pack
+      - run: ./examples/platforms/node/test-demo.sh node-ffi --test
+        env:
+          NODE_OPTIONS: --experimental-ffi
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          # Version 26.1 is on the runner by now and would do otherwise.
+          check-latest: true
+      - run: ./examples/platforms/node/test-demo.sh node-ffi --test
+
   csharp-windows-arm64:
     name: C# Windows x64 + ARM64 package
     runs-on: windows-2025

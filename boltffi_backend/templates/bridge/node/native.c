@@ -58,4 +58,5 @@ static void boltffi_node_register(void) {
 {% endfor %}}
 
 {% endfor %}
+{% if node_ffi %}{% include "bridge/node/node_ffi.c" %}{% endif %}
 {% if node_api %}{% include "bridge/node/node_api.c" %}{% endif %}

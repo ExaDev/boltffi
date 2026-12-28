@@ -7,14 +7,14 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../../.." && pwd)"
 
 usage() {
-    printf 'Usage: %s <node-api> [--pack | --test]\n' "$0" >&2
+    printf 'Usage: %s <node-api|node-ffi> [--pack | --test]\n' "$0" >&2
     exit 2
 }
 
 target="${1:-}"
 step="${2:---all}"
 case "$target" in
-    node-api) ;;
+    node-api | node-ffi) ;;
     *) usage ;;
 esac
 

@@ -26,6 +26,7 @@ use super::{
 #[non_exhaustive]
 pub struct NodeBridge {
     module: String,
+    node_ffi: bool,
     node_api: bool,
 }
 
@@ -72,8 +73,15 @@ impl NodeBridge {
     pub fn new(module: impl Into<String>) -> Self {
         Self {
             module: module.into(),
+            node_ffi: false,
             node_api: false,
         }
+    }
+
+    /// Lets `node:ffi` call the library.
+    pub fn node_ffi(mut self) -> Self {
+        self.node_ffi = true;
+        self
     }
 
     /// Makes the library a Node-API addon.
@@ -111,9 +119,12 @@ impl bridge::BridgeBackend for NodeBridge {
             vec![
                 GeneratedFile::new(
                     FilePath::new(self.source_path())?,
-                    template::source(contract, self.node_api)?,
+                    template::source(contract, self.node_ffi, self.node_api)?,
                 ),
-                GeneratedFile::new(FilePath::new(self.abi_path())?, template::abi(contract)?),
+                GeneratedFile::new(
+                    FilePath::new(self.abi_path())?,
+                    template::abi(contract, self.node_ffi)?,
+                ),
             ],
             Vec::new(),
         ))

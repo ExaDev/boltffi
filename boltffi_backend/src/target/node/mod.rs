@@ -38,6 +38,7 @@ pub struct NodeHost {
     module: ModuleName,
     loader: String,
     library: String,
+    node_ffi: bool,
     node_api: bool,
 }
 
@@ -54,8 +55,15 @@ impl NodeHost {
             module: ModuleName::parse(module)?,
             loader: loader.into(),
             library: library.into(),
+            node_ffi: false,
             node_api: false,
         })
+    }
+
+    /// Lets `node:ffi` call the library.
+    pub fn node_ffi(mut self) -> Self {
+        self.node_ffi = true;
+        self
     }
 
     /// Makes the library a Node-API addon.
@@ -80,6 +88,10 @@ impl NodeHost {
 
     fn bridge(&self) -> NodeBridge {
         let bridge = NodeBridge::new(self.module.to_string());
+        let bridge = match self.node_ffi {
+            true => bridge.node_ffi(),
+            false => bridge,
+        };
         match self.node_api {
             true => bridge.node_api(),
             false => bridge,

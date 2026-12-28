@@ -821,6 +821,7 @@ impl Config {
             Target::C => self.is_c_enabled(),
             Target::Ruby => self.is_ruby_enabled(),
             Target::NodeApi => self.targets.node_api.enabled,
+            Target::NodeFfi => self.targets.node_ffi.enabled,
         }
     }
 
@@ -935,6 +936,7 @@ impl Config {
     fn node(&self, node: NodeTarget) -> Option<&NodeConfig> {
         match node.section {
             TargetSection::NodeApi => Some(&self.targets.node_api),
+            TargetSection::NodeFfi => Some(&self.targets.node_ffi),
             _ => None,
         }
     }

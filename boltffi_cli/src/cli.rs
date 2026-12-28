@@ -209,6 +209,8 @@ pub(crate) enum GenerateTargetArg {
     Ruby,
     #[value(help = "Generate an experimental Node-API addon and its TypeScript module")]
     NodeApi,
+    #[value(help = "Generate an experimental node:ffi library and its TypeScript module")]
+    NodeFfi,
     #[value(help = "Generate all bindings")]
     All,
 }
@@ -453,6 +455,11 @@ pub(crate) enum PackTargetArg {
         long_about = "Build + package a Node-API addon as an npm package.\n\nOutputs:\n  - npm package: {targets.node_api.output}\n  - Addon: native/<platform>-<arch>/<library>.node in the package, one per host target\n\nThe package needs no compiler, node-gyp or Node.js headers where it is installed.\n"
     )]
     NodeApi(PackNodeArg),
+    #[command(
+        about = "Build + package a library for node:ffi as an npm package (experimental)",
+        long_about = "Build + package a library for node:ffi as an npm package.\n\nOutputs:\n  - npm package: {targets.node_ffi.output}\n  - Library: native/<platform>-<arch>/<library>.<so|dylib|dll> in the package, one per host target\n\nThe package runs on Node.js 26.9 and later, and on 26.1 and later with --experimental-ffi.\n"
+    )]
+    NodeFfi(PackNodeArg),
 }
 
 #[derive(clap::Args)]
@@ -590,6 +597,7 @@ pub(crate) fn execute_command(
                         GenerateTargetArg::C => GenerateTarget::C,
                         GenerateTargetArg::Ruby => GenerateTarget::Ruby,
                         GenerateTargetArg::NodeApi => GenerateTarget::Node(NodeTarget::NODE_API),
+                        GenerateTargetArg::NodeFfi => GenerateTarget::Node(NodeTarget::NODE_FFI),
                         GenerateTargetArg::All => GenerateTarget::All,
                     })
                     .unwrap_or(GenerateTarget::All),
@@ -805,6 +813,13 @@ pub(crate) fn execute_command(
                 }),
                 PackTargetArg::NodeApi(arguments) => node_command(
                     NodeTarget::NODE_API,
+                    arguments,
+                    regenerate,
+                    deny_skipped,
+                    cargo_args,
+                ),
+                PackTargetArg::NodeFfi(arguments) => node_command(
+                    NodeTarget::NODE_FFI,
                     arguments,
                     regenerate,
                     deny_skipped,

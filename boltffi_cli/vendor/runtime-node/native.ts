@@ -37,7 +37,7 @@ export type NativeDispatch = (
 /** What a loader provides over the library it has loaded. */
 export interface NativeBinding {
   /** How the library was loaded. */
-  readonly kind: "node-api";
+  readonly kind: "node-api" | "node-ffi";
   /** The library's functions. None of them takes or returns a struct: an address stands in for one. */
   readonly exports: NativeExports;
   /** Registers this JavaScript environment and answers its number. */

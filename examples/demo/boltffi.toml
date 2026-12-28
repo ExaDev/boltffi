@@ -80,3 +80,10 @@ output = "../platforms/node/dist/node-api/demo"
 
 [targets.node_api.npm]
 package_name = "@boltffi/demo-node-api"
+
+[targets.node_ffi]
+enabled = true
+output = "../platforms/node/dist/node-ffi/demo"
+
+[targets.node_ffi.npm]
+package_name = "@boltffi/demo-node-ffi"

@@ -1,4 +1,4 @@
-// Runs every suite in a process of its own: `node test.mjs <package directory> <node-api> [suite]`.
+// Runs every suite in a process of its own: `node test.mjs <package directory> [node-api|node-ffi] [suite]`.
 // The directory holds the packages `demo` and `fixture`. The second argument is the way they have to load their library.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";

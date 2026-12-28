@@ -41,6 +41,7 @@ Experimental targets:
 - `dart`
 - `kotlin_multiplatform`
 - `node_api`
+- `node_ffi`
 - `ruby`
 
 Experimental features:
@@ -80,6 +81,7 @@ Each `[targets.<name>]` table listed below also accepts `cargo_args` (array of s
 | `[targets.c]` | `generate c`, `pack c` |
 | `[targets.ruby]` | `generate ruby`, `pack ruby` |
 | `[targets.node_api]` | `generate node-api`, `pack node-api` |
+| `[targets.node_ffi]` | `generate node-ffi`, `pack node-ffi` |
 
 `generate all`, `build all`, `pack all`, and `release` apply each target's `cargo_args` to that target only.
 
@@ -649,6 +651,14 @@ The Rust library target must include the `staticlib` crate type.
   - Default: `{package.license}`
 - `repository` (string): Repository in `package.json`.
   - Default: `{package.repository}`
+
+### `[targets.node_ffi]` (experimental, optional)
+
+Enable the target with `--experimental` or `experimental = ["node_ffi"]` at the top level.
+
+`pack node-ffi` builds the Rust library, links it with generated C into a shared library that Node.js loads through its built-in module `node:ffi`, and writes an npm package. The package runs on Node.js 26.9 and later, and from 26.1 on with `--experimental-ffi`.
+
+The keys are those of `[targets.node_api]`, and `[targets.node_ffi.npm]` has those of `[targets.node_api.npm]`. `output` defaults to `dist/node-ffi`.
 
 ## Ruby
 

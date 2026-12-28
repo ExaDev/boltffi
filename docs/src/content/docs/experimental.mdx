@@ -15,6 +15,7 @@ Java, C#, and Python bindings are generally available and no longer require expe
 | Kotlin Multiplatform target | `kotlin_multiplatform` | Initial JVM/Android actuals |
 | C target | `c` | Synchronous APIs; see [limits](#c) |
 | Node-API target | `node_api` | The surface of the TypeScript target, with threads; see [Node.js](#nodejs) |
+| `node:ffi` target | `node_ffi` | As the Node-API target, for Node.js 26.1 and later |
 | TS async streams | `typescript.async_streams` | Functional |
 
 ## Enabling
@@ -67,9 +68,14 @@ These limits do not exclude records with strings, data enums, options, nested co
 
 ### Node.js
 
-**Key:** `node_api`
+**Keys:** `node_api`, `node_ffi`
 
-Set `targets.node_api.enabled = true`, then run `boltffi pack node-api --experimental` to build an npm package around a Node-API addon. The module declares the same functions, classes and types as the [WASM package](/docs/packaging#wasm-packaging), but the library is native code in the Node.js process: it can use the operating system and threads.
+| Target | Command | How Node.js loads the library | Node.js |
+| --- | --- | --- | --- |
+| `node_api` | `boltffi pack node-api --experimental` | As a Node-API addon | 22 and later |
+| `node_ffi` | `boltffi pack node-ffi --experimental` | Through the built-in module `node:ffi` | 26.9 and later, or 26.1 and later with `--experimental-ffi` |
+
+Set `enabled = true` in the section of the target, then run its command to build an npm package. The module declares the same functions, classes and types as the [WASM package](/docs/packaging#wasm-packaging), but the library is native code in the Node.js process: it can use the operating system and threads.
 
 - Rust can call a callback, wake a future and push to a stream from any thread. BoltFFI brings the call to the thread that runs the JavaScript. The calling thread waits for the answer, so a synchronous function must not block on a thread that calls back into JavaScript.
 - An exception from a callback without an error type reaches the JavaScript caller once Rust has returned. Rust continues with a zero value until then.
@@ -77,6 +83,12 @@ Set `targets.node_api.enabled = true`, then run `boltffi pack node-api --experim
 - A pending future and a stream that somebody waits for keep the process alive.
 - Each worker thread that imports the package has its own objects and callbacks.
 - Declarations that the TypeScript target skips are skipped here too, for example a function that returns a closure.
+
+These points apply to a library that `node:ffi` loads:
+
+- `node:ffi` is experimental, and Node.js prints a warning when a process first uses it. `--disable-warning=ExperimentalWarning` hides it.
+- `node:ffi` has no type for a C struct and ends the process when C calls JavaScript from another thread. BoltFFI therefore links a small C layer to the library. It passes structs by address and queues calls from other threads, which a worker thread waits for.
+- A process with `--permission` needs `--allow-ffi` and `--allow-worker`.
 
 [Node.js packaging](/docs/packaging#nodejs-experimental) describes the package.
 

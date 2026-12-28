@@ -153,6 +153,20 @@ mod tests {
     }
 
     #[test]
+    fn a_library_for_node_ffi_lists_its_functions() {
+        let source = "#[export] pub fn add(left: i32, right: i64) -> i64 { right }";
+        let [plain, _] = files(source, NodeBridge::new("demo"));
+        let [library, abi] = files(source, NodeBridge::new("demo").node_ffi());
+
+        assert!(!plain.contains("boltffi_node_ffi_open"));
+        assert!(library.contains("BOLTFFI_NODE_EXPORT uint32_t boltffi_node_ffi_open("));
+        assert!(library.contains(
+            "BOLTFFI_NODE_EXPORT int64_t boltffi_node_boltffi_function_4demo3add(int32_t argument_0, int64_t argument_1) {"
+        ));
+        assert!(abi.contains(r#"boltffi_function_4demo3add: "l(il)","#));
+    }
+
+    #[test]
     fn a_handle_reaches_a_callback_as_a_number() {
         let [_, abi] = files(
             r#"

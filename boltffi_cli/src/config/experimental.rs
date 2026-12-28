@@ -18,6 +18,7 @@ impl Experimental {
         Experimental::WholeTarget(Target::C),
         Experimental::WholeTarget(Target::Ruby),
         Experimental::WholeTarget(Target::NodeApi),
+        Experimental::WholeTarget(Target::NodeFfi),
     ];
 
     pub fn is_target_experimental(target: Target) -> bool {
