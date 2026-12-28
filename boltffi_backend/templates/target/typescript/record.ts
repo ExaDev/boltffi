@@ -6,7 +6,7 @@ export interface {{ name }} {
 {% if error %}
 export class {{ name }}Exception extends Error {
   constructor(public readonly value: {{ name }}) {
-    super("{{ name }}");
+    super({% if self.has_message() %}value.message{% else %}"{{ name }}"{% endif %});
     this.name = "{{ name }}Exception";
   }
 }

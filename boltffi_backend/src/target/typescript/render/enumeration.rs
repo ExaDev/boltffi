@@ -165,6 +165,16 @@ impl Data {
         })
     }
 
+    /// Whether a variant has a message that every variant with such a field gives as text.
+    fn has_message(&self) -> bool {
+        self.variants
+            .iter()
+            .flat_map(|variant| &variant.fields)
+            .map(|field| field.key.is_message(&field.ty))
+            .try_fold(false, |found, message| Some(found || message?))
+            .unwrap_or(false)
+    }
+
     fn render(&self) -> Result<Emitted> {
         Ok(Emitted::primary(AskamaTemplate::render(self)?)
             .with_diagnostics(self.diagnostics.clone()))

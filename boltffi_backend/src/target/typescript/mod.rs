@@ -651,6 +651,7 @@ mod tests {
                 pub enum ParseError {
                     Empty,
                     Invalid { value: String },
+                    Unreadable { message: String },
                 }
 
                 #[data]
@@ -1708,6 +1709,13 @@ mod tests {
                 .contents()
                 .contains("export class AppErrorException extends Error")
         );
+        // An error that carries a message gives it to whoever prints the exception.
+        assert!(
+            browser
+                .contents()
+                .contains(r#"super("message" in value ? value.message : "ParseError");"#)
+        );
+        assert!(browser.contents().contains("super(value.message);"));
         assert!(
             browser
                 .contents()

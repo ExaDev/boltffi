@@ -15,7 +15,7 @@ export const {{ name }} = {
 {% if error %}
 export class {{ name }}Exception extends Error {
   constructor(public readonly value: {{ name }}) {
-    super("{{ name }}");
+    super({% if self.has_message() %}"message" in value ? value.message : {% endif %}"{{ name }}");
     this.name = "{{ name }}Exception";
   }
 }

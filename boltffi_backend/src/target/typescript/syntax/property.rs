@@ -5,7 +5,7 @@ use boltffi_binding::FieldKey;
 use crate::core::Result;
 
 use super::super::name_style::Name;
-use super::{Expression, Identifier};
+use super::{Expression, Identifier, TypeName};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum PropertyKey {
@@ -36,6 +36,14 @@ impl PropertyKey {
             Self::Named(identifier) => Ok(Expression::property(receiver, identifier.clone())),
             Self::Position(position) => Identifier::parse(format!("value{position}"))
                 .map(|identifier| Expression::property(receiver, identifier)),
+        }
+    }
+
+    /// Whether a field with this key is what an error says about itself. `None` means that a field has the name but holds something else.
+    pub fn is_message(&self, ty: &TypeName) -> Option<bool> {
+        match *self == Self::Named(Identifier::known("message")) {
+            true => (*ty == TypeName::string()).then_some(true),
+            false => Some(false),
         }
     }
 

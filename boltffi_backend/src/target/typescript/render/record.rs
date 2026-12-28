@@ -56,6 +56,12 @@ impl Record {
         }
     }
 
+    fn has_message(&self) -> bool {
+        self.fields
+            .iter()
+            .any(|field| field.key.is_message(&field.ty) == Some(true))
+    }
+
     pub fn render(&self) -> Result<Emitted> {
         Ok(Emitted::primary(AskamaTemplate::render(self)?)
             .with_diagnostics(self.diagnostics.clone()))
