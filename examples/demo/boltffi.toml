@@ -73,3 +73,10 @@ output = "../platforms/c/generated"
 [targets.ruby]
 enabled = true
 output = "../platforms/ruby/dist"
+
+[targets.node_api]
+enabled = true
+output = "../platforms/node/dist/node-api/demo"
+
+[targets.node_api.npm]
+package_name = "@boltffi/demo-node-api"

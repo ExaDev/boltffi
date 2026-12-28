@@ -177,4 +177,17 @@ mod tests {
 
         assert!(abi.contains(r#"["callback_4demo8Receiver_receive", "v(ppL)"]"#));
     }
+
+    #[test]
+    fn only_an_addon_registers_with_node_api() {
+        let source = "#[export] pub fn add(left: i32, right: i64) -> i64 { right }";
+        let [library, _] = files(source, NodeBridge::new("demo"));
+        let [addon, _] = files(source, NodeBridge::new("demo").node_api());
+
+        assert!(!library.contains("napi_"));
+        assert!(addon.contains("napi_register_module_v1"));
+        assert!(addon.contains(
+            "return boltffi_napi_finish(env, boltffi_napi_from_i64(env, boltffi_node_boltffi_function_4demo3add(argument_0, argument_1)));"
+        ));
+    }
 }

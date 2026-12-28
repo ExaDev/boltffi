@@ -26,6 +26,7 @@ use super::{
 #[non_exhaustive]
 pub struct NodeBridge {
     module: String,
+    node_api: bool,
 }
 
 /// What the Node.js bridge exposes: the functions JavaScript calls, and the ones it implements.
@@ -71,7 +72,14 @@ impl NodeBridge {
     pub fn new(module: impl Into<String>) -> Self {
         Self {
             module: module.into(),
+            node_api: false,
         }
+    }
+
+    /// Makes the library a Node-API addon.
+    pub fn node_api(mut self) -> Self {
+        self.node_api = true;
+        self
     }
 
     /// The path of the C file.
@@ -103,7 +111,7 @@ impl bridge::BridgeBackend for NodeBridge {
             vec![
                 GeneratedFile::new(
                     FilePath::new(self.source_path())?,
-                    template::source(contract)?,
+                    template::source(contract, self.node_api)?,
                 ),
                 GeneratedFile::new(FilePath::new(self.abi_path())?, template::abi(contract)?),
             ],

@@ -23,6 +23,7 @@ pub struct NodeLibrary<'pack> {
     pub target: &'pack JvmPackagingTarget,
     pub artifacts: &'pack JvmBuildArtifacts,
     pub source: &'pack Path,
+    pub node_api: bool,
 }
 
 /// A linked library and its place in the package.
@@ -44,7 +45,7 @@ impl NodeLibrary<'_> {
             source,
         })?;
         let library = &context.library;
-        let file = Self::file_name(host, library.artifact_name());
+        let file = self.file_name(host, library.artifact_name());
         let path = directory.join(&file);
         let link_input = resolve_jvm_native_link_input(
             &context.artifact_directory(),
@@ -104,15 +105,16 @@ impl NodeLibrary<'_> {
         Ok(LinkedLibrary { path, platform })
     }
 
-    fn file_name(host: JavaHostTarget, artifact_name: &str) -> String {
-        match host.native_host_platform() {
-            NativeHostPlatform::DarwinArm64 | NativeHostPlatform::DarwinX86_64 => {
+    fn file_name(&self, host: JavaHostTarget, artifact_name: &str) -> String {
+        match (self.node_api, host.native_host_platform()) {
+            (true, _) => format!("{artifact_name}.node"),
+            (false, NativeHostPlatform::DarwinArm64 | NativeHostPlatform::DarwinX86_64) => {
                 format!("{artifact_name}.dylib")
             }
-            NativeHostPlatform::LinuxX86_64 | NativeHostPlatform::LinuxAarch64 => {
+            (false, NativeHostPlatform::LinuxX86_64 | NativeHostPlatform::LinuxAarch64) => {
                 format!("{artifact_name}.so")
             }
-            NativeHostPlatform::WindowsX86_64 | NativeHostPlatform::WindowsAarch64 => {
+            (false, NativeHostPlatform::WindowsX86_64 | NativeHostPlatform::WindowsAarch64) => {
                 format!("{artifact_name}.dll")
             }
         }
@@ -188,13 +190,10 @@ mod tests {
     #[test]
     fn only_macos_libraries_need_an_install_name() {
         assert_eq!(
-            install_name(JavaHostTarget::DarwinArm64, "demo.dylib").as_deref(),
-            Some("-Wl,-install_name,@rpath/demo.dylib")
+            install_name(JavaHostTarget::DarwinArm64, "demo.node").as_deref(),
+            Some("-Wl,-install_name,@rpath/demo.node")
         );
-        assert_eq!(
-            install_name(JavaHostTarget::LinuxX86_64, "demo.dylib"),
-            None
-        );
+        assert_eq!(install_name(JavaHostTarget::LinuxX86_64, "demo.node"), None);
     }
 
     #[test]

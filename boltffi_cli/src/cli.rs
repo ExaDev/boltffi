@@ -207,6 +207,8 @@ pub(crate) enum GenerateTargetArg {
     C,
     #[value(help = "Generate experimental Ruby bindings (C extension)")]
     Ruby,
+    #[value(help = "Generate an experimental Node-API addon and its TypeScript module")]
+    NodeApi,
     #[value(help = "Generate all bindings")]
     All,
 }
@@ -446,6 +448,11 @@ pub(crate) enum PackTargetArg {
         #[arg(long, hide = true)]
         no_build: bool,
     },
+    #[command(
+        about = "Build + package a Node-API addon as an npm package (experimental)",
+        long_about = "Build + package a Node-API addon as an npm package.\n\nOutputs:\n  - npm package: {targets.node_api.output}\n  - Addon: native/<platform>-<arch>/<library>.node in the package, one per host target\n\nThe package needs no compiler, node-gyp or Node.js headers where it is installed.\n"
+    )]
+    NodeApi(PackNodeArg),
 }
 
 #[derive(clap::Args)]
@@ -582,6 +589,7 @@ pub(crate) fn execute_command(
                         GenerateTargetArg::Csharp => GenerateTarget::CSharp,
                         GenerateTargetArg::C => GenerateTarget::C,
                         GenerateTargetArg::Ruby => GenerateTarget::Ruby,
+                        GenerateTargetArg::NodeApi => GenerateTarget::Node(NodeTarget::NODE_API),
                         GenerateTargetArg::All => GenerateTarget::All,
                     })
                     .unwrap_or(GenerateTarget::All),
@@ -795,6 +803,13 @@ pub(crate) fn execute_command(
                     experimental,
                     allow_external_path_dependencies,
                 }),
+                PackTargetArg::NodeApi(arguments) => node_command(
+                    NodeTarget::NODE_API,
+                    arguments,
+                    regenerate,
+                    deny_skipped,
+                    cargo_args,
+                ),
             };
             run_pack(&config, command, reporter)
         }

@@ -15,6 +15,7 @@ struct Source<'contract> {
     slots: &'contract [Slot],
     callbacks: &'contract [CallbackTable],
     closures: &'contract [ClosureTable],
+    node_api: bool,
 }
 
 #[derive(AskamaTemplate)]
@@ -24,13 +25,14 @@ struct Abi<'contract> {
 }
 
 /// Renders the C file.
-pub fn source(contract: &NodeBridgeContract) -> Result<String> {
+pub fn source(contract: &NodeBridgeContract, node_api: bool) -> Result<String> {
     Ok(Source {
         c_header: Literal::string(contract.c_header().as_str()),
         exports: contract.exports(),
         slots: contract.slots(),
         callbacks: contract.callbacks(),
         closures: contract.closures(),
+        node_api,
     }
     .render()?)
 }

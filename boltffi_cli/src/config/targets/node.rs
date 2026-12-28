@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::target::JavaHostTarget;
 
-/// The configuration of one Node.js target.
+/// The configuration of one Node.js target, such as `[targets.node_api]`.
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct NodeConfig {

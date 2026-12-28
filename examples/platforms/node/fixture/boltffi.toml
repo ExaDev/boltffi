@@ -1,2 +1,7 @@
 [package]
 name = "boltffi_node_fixture"
+
+[targets.node_api]
+enabled = true
+output = "../dist/node-api/fixture"
+module_name = "fixture"

@@ -14,6 +14,7 @@ declare module "node:process" {
     readonly arch: string;
     readonly version: string;
     readonly report?: { getReport(): object };
+    dlopen(module: object, path: string): void;
   }
   const process: Process;
   export default process;

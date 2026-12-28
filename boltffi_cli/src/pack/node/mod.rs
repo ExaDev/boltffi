@@ -39,16 +39,33 @@ pub(crate) struct NodeTarget {
     loader: &'static str,
     /// The runtime modules this target needs besides the common ones.
     runtime: &'static [&'static str],
+    /// Whether the library is a Node-API addon.
+    node_api: bool,
     /// The Node.js versions the package runs on.
     engines: &'static str,
 }
 
 impl NodeTarget {
-    pub(crate) const ALL: &'static [Self] = &[];
+    /// A Node-API addon, which every maintained Node.js version loads.
+    pub(crate) const NODE_API: Self = Self {
+        target: Target::NodeApi,
+        section: TargetSection::NodeApi,
+        command: "node-api",
+        loader: "node-api",
+        runtime: &["node-api.ts"],
+        node_api: true,
+        engines: ">=22",
+    };
+
+    pub(crate) const ALL: &'static [Self] = &[Self::NODE_API];
 
     fn host(self, config: &Config, artifact_name: &str) -> Result<NodeHost> {
-        NodeHost::new(config.node_module_name(self), self.loader, artifact_name)
-            .map_err(|error| self.error(error))
+        let host = NodeHost::new(config.node_module_name(self), self.loader, artifact_name)
+            .map_err(|error| self.error(error))?;
+        Ok(match self.node_api {
+            true => host.node_api(),
+            false => host,
+        })
     }
 
     fn error(self, error: impl std::fmt::Display) -> CliError {
@@ -209,6 +226,7 @@ pub(crate) fn pack_node(
             target,
             artifacts: &artifacts,
             source: &source,
+            node_api: node.node_api,
         }
         .link(package.scratch(), &step)?;
         package.add_library(&library)?;
