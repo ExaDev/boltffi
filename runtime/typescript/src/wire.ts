@@ -150,6 +150,16 @@ export class WireReader {
     return this.readU32();
   }
 
+  /** Reads the eight bytes a 64-bit library writes for an `isize`. */
+  readISize64(): number {
+    return safeInteger(this.readI64());
+  }
+
+  /** Reads the eight bytes a 64-bit library writes for a `usize`. */
+  readUSize64(): number {
+    return safeInteger(this.readU64());
+  }
+
   readF32(): number {
     const value = this.view.getFloat32(this.take(4), true);
     return value;
@@ -263,6 +273,14 @@ export class WireReader {
 
   readUSizeArray(): Uint32Array {
     return this.readU32Array();
+  }
+
+  readISize64Array(): number[] {
+    return this.readArray(() => this.readISize64());
+  }
+
+  readUSize64Array(): number[] {
+    return this.readArray(() => this.readUSize64());
   }
 
   readI64Array(): BigInt64Array {
@@ -498,7 +516,7 @@ export class WireWriter {
     return this.allocationSize;
   }
 
-  private currentView(): DataView<ArrayBuffer> {
+  protected currentView(): DataView<ArrayBuffer> {
     if (this.view !== null && (this.wasmAllocator === null || this.wasmProbe?.byteLength)) {
       return this.view;
     }
@@ -624,6 +642,16 @@ export class WireWriter {
     this.writeU32(value);
   }
 
+  /** Writes the eight bytes a 64-bit library reads for an `isize`. */
+  writeISize64(value: number): void {
+    this.writeI64(BigInt(value));
+  }
+
+  /** Writes the eight bytes a 64-bit library reads for a `usize`. */
+  writeUSize64(value: number): void {
+    this.writeU64(BigInt(value));
+  }
+
   writeF32(value: number): void {
     this.ensureCapacity(4);
     this.currentView().setFloat32(this.writePosition(), value, true);
@@ -727,6 +755,15 @@ export class WireWriter {
   writeUrl(value: string): void {
     this.writeString(value);
   }
+}
+
+/** Turns a 64-bit integer into a `number`, and refuses one that a `number` would round. */
+export function safeInteger(value: bigint): number {
+  const result = Number(value);
+  if (!Number.isSafeInteger(result)) {
+    throw new RangeError(`${value} does not fit in a JavaScript number`);
+  }
+  return result;
 }
 
 export function wireStringSize(value: string): number {
