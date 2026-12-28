@@ -16,6 +16,7 @@ Java, C#, and Python bindings are generally available and no longer require expe
 | C target | `c` | Synchronous APIs; see [limits](#c) |
 | Node-API target | `node_api` | The surface of the TypeScript target, with threads; see [Node.js](#nodejs) |
 | `node:ffi` target | `node_ffi` | As the Node-API target, for Node.js 26.1 and later |
+| Node.js target | `node` | `node:ffi` where the process has it, Node-API otherwise |
 | TS async streams | `typescript.async_streams` | Functional |
 
 ## Enabling
@@ -68,12 +69,13 @@ These limits do not exclude records with strings, data enums, options, nested co
 
 ### Node.js
 
-**Keys:** `node_api`, `node_ffi`
+**Keys:** `node_api`, `node_ffi`, `node`
 
 | Target | Command | How Node.js loads the library | Node.js |
 | --- | --- | --- | --- |
 | `node_api` | `boltffi pack node-api --experimental` | As a Node-API addon | 22 and later |
 | `node_ffi` | `boltffi pack node-ffi --experimental` | Through the built-in module `node:ffi` | 26.9 and later, or 26.1 and later with `--experimental-ffi` |
+| `node` | `boltffi pack node --experimental` | Through `node:ffi` where the process may use it, as an addon otherwise | 22 and later |
 
 Set `enabled = true` in the section of the target, then run its command to build an npm package. The module declares the same functions, classes and types as the [WASM package](/docs/packaging#wasm-packaging), but the library is native code in the Node.js process: it can use the operating system and threads.
 
@@ -88,7 +90,7 @@ These points apply to a library that `node:ffi` loads:
 
 - `node:ffi` is experimental, and Node.js prints a warning when a process first uses it. `--disable-warning=ExperimentalWarning` hides it.
 - `node:ffi` has no type for a C struct and ends the process when C calls JavaScript from another thread. BoltFFI therefore links a small C layer to the library. It passes structs by address and queues calls from other threads, which a worker thread waits for.
-- A process with `--permission` needs `--allow-ffi` and `--allow-worker`.
+- A process with `--permission` needs `--allow-ffi` and `--allow-worker`. Without them, a package of the `node` target uses the addon, which needs `--allow-addons`.
 
 [Node.js packaging](/docs/packaging#nodejs-experimental) describes the package.
 

@@ -40,6 +40,7 @@ experimental = ["typescript.async_streams"]
 Experimental targets:
 - `dart`
 - `kotlin_multiplatform`
+- `node`
 - `node_api`
 - `node_ffi`
 - `ruby`
@@ -82,6 +83,7 @@ Each `[targets.<name>]` table listed below also accepts `cargo_args` (array of s
 | `[targets.ruby]` | `generate ruby`, `pack ruby` |
 | `[targets.node_api]` | `generate node-api`, `pack node-api` |
 | `[targets.node_ffi]` | `generate node-ffi`, `pack node-ffi` |
+| `[targets.node]` | `generate node`, `pack node` |
 
 `generate all`, `build all`, `pack all`, and `release` apply each target's `cargo_args` to that target only.
 
@@ -659,6 +661,14 @@ Enable the target with `--experimental` or `experimental = ["node_ffi"]` at the 
 `pack node-ffi` builds the Rust library, links it with generated C into a shared library that Node.js loads through its built-in module `node:ffi`, and writes an npm package. The package runs on Node.js 26.9 and later, and from 26.1 on with `--experimental-ffi`.
 
 The keys are those of `[targets.node_api]`, and `[targets.node_ffi.npm]` has those of `[targets.node_api.npm]`. `output` defaults to `dist/node-ffi`.
+
+### `[targets.node]` (experimental, optional)
+
+Enable the target with `--experimental` or `experimental = ["node"]` at the top level.
+
+`pack node` writes one npm package that loads its library through `node:ffi` where the process may use that module, and as a Node-API addon otherwise. One file per platform serves both. The package runs on Node.js 22 and later.
+
+The keys are those of `[targets.node_api]`, and `[targets.node.npm]` has those of `[targets.node_api.npm]`. `output` defaults to `dist/node`.
 
 ## Ruby
 

@@ -661,7 +661,7 @@ boltffi pack node-api --experimental --release
 
 The library target in `Cargo.toml` needs the `staticlib` crate type. The machine that packs needs a C compiler, as for the JVM target. The machine that installs the package needs only Node.js 22 or later.
 
-`pack node-ffi` writes the same layout to `dist/node-ffi`. The file below `native/` is `mylib.dylib`, `mylib.so` or `mylib.dll` there. [Node.js](/docs/experimental#nodejs) says which versions of Node.js each target runs on.
+`pack node-ffi` and `pack node` write the same layout to `dist/node-ffi` and `dist/node`. The file below `native/` is `mylib.dylib`, `mylib.so` or `mylib.dll` for `node-ffi`. For `node` it is `mylib.node`, which `node:ffi` and Node-API can both load. [Node.js](/docs/experimental#nodejs) says which versions of Node.js each target runs on.
 
 ```
 dist/node-api/
