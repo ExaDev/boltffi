@@ -9,6 +9,7 @@ pub mod java;
 pub mod jvm;
 pub mod kmp;
 pub mod kotlin;
+pub mod node;
 pub mod python;
 pub mod ruby;
 pub mod swift;
