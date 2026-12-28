@@ -119,10 +119,17 @@ pub(crate) fn validate_desktop_jni_symbol_stripping_for(
     configured_strip_symbols: bool,
     host_target: JavaHostTarget,
 ) -> Result<()> {
-    if configured_strip_symbols && matches!(host_target, JavaHostTarget::WindowsX86_64) {
+    if configured_strip_symbols
+        && matches!(
+            host_target,
+            JavaHostTarget::WindowsX86_64 | JavaHostTarget::WindowsAarch64
+        )
+    {
         return Err(CliError::CommandFailed {
-            command: "targets.java.jvm.strip_symbols is not supported for windows-x86_64 yet"
-                .to_string(),
+            command: format!(
+                "targets.java.jvm.strip_symbols is not supported for {} yet",
+                host_target.canonical_name()
+            ),
             status: None,
         });
     }
@@ -193,7 +200,9 @@ fn packaged_desktop_shared_library_strip_command(
             command.arg("--strip-all");
             Ok(Some(command))
         }
-        JavaHostTarget::Current | JavaHostTarget::WindowsX86_64 => Ok(None),
+        JavaHostTarget::Current
+        | JavaHostTarget::WindowsX86_64
+        | JavaHostTarget::WindowsAarch64 => Ok(None),
     }
 }
 
@@ -1049,7 +1058,9 @@ fn clang_link_input_args(
                 path.display().to_string(),
                 "-Wl,--no-whole-archive".to_string(),
             ],
-            JavaHostTarget::Current | JavaHostTarget::WindowsX86_64 => {
+            JavaHostTarget::Current
+            | JavaHostTarget::WindowsX86_64
+            | JavaHostTarget::WindowsAarch64 => {
                 vec![path.display().to_string()]
             }
         },
@@ -1071,7 +1082,9 @@ pub(crate) fn clang_release_optimization_flags(
         JavaHostTarget::LinuxX86_64 | JavaHostTarget::LinuxAarch64 => {
             vec!["-O3".to_string(), "-Wl,--strip-all".to_string()]
         }
-        JavaHostTarget::Current | JavaHostTarget::WindowsX86_64 => vec!["-O3".to_string()],
+        JavaHostTarget::Current
+        | JavaHostTarget::WindowsX86_64
+        | JavaHostTarget::WindowsAarch64 => vec!["-O3".to_string()],
     }
 }
 
@@ -1443,7 +1456,10 @@ pub(crate) fn query_native_link_metadata(
 fn resolve_static_library_filename(cargo_context: &JvmCargoContext) -> Result<Option<String>> {
     let artifact_name = cargo_context.library.artifact_name();
 
-    if cargo_context.host_target != JavaHostTarget::WindowsX86_64 {
+    if !matches!(
+        cargo_context.host_target,
+        JavaHostTarget::WindowsX86_64 | JavaHostTarget::WindowsAarch64
+    ) {
         return Ok(Some(
             cargo_context
                 .host_target

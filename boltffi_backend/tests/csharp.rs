@@ -889,7 +889,7 @@ fn csharp_target_renders_custom_type_defaults_through_representations() {
     let config = file(&output, "DeviationConfig.cs");
 
     assert!(
-        config.contains("public DeviationConfig()\n            : this(new LengthFfi(1500.0))"),
+        config.contains("public DeviationConfig()\n            : this(new global::Company.Bindings.LengthFfi(1500.0))"),
         "{config}"
     );
 }

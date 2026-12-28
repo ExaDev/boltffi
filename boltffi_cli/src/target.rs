@@ -177,6 +177,8 @@ pub enum JavaHostTarget {
     LinuxAarch64,
     #[serde(rename = "windows-x86_64", alias = "windows-x86-64")]
     WindowsX86_64,
+    #[serde(rename = "windows-aarch64", alias = "windows-arm64")]
+    WindowsAarch64,
 }
 
 impl JavaHostTarget {
@@ -237,7 +239,7 @@ impl NativeHostIdentifier for JavaHostTarget {
             NativeHostPlatform::LinuxX86_64 => Some(Self::LinuxX86_64),
             NativeHostPlatform::LinuxAarch64 => Some(Self::LinuxAarch64),
             NativeHostPlatform::WindowsX86_64 => Some(Self::WindowsX86_64),
-            NativeHostPlatform::WindowsAarch64 => None,
+            NativeHostPlatform::WindowsAarch64 => Some(Self::WindowsAarch64),
         }
     }
 
@@ -249,11 +251,12 @@ impl NativeHostIdentifier for JavaHostTarget {
             Self::LinuxX86_64 => Some(NativeHostPlatform::LinuxX86_64),
             Self::LinuxAarch64 => Some(NativeHostPlatform::LinuxAarch64),
             Self::WindowsX86_64 => Some(NativeHostPlatform::WindowsX86_64),
+            Self::WindowsAarch64 => Some(NativeHostPlatform::WindowsAarch64),
         }
     }
 
     fn unsupported_host_message() -> String {
-        "JVM packaging is only supported on darwin-arm64, darwin-x86_64, linux-x86_64, linux-aarch64, and windows-x86_64 hosts".to_string()
+        "JVM packaging is only supported on darwin-arm64, darwin-x86_64, linux-x86_64, linux-aarch64, windows-x86_64, and windows-aarch64 hosts".to_string()
     }
 }
 
@@ -772,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_arm64_is_exposed_to_csharp_but_not_java() {
+    fn windows_arm64_is_exposed_to_csharp_and_java() {
         assert_eq!(
             CSharpRuntimeIdentifier::from(NativeHostPlatform::WindowsAarch64),
             CSharpRuntimeIdentifier::WinArm64
@@ -781,7 +784,11 @@ mod tests {
             <JavaHostTarget as NativeHostIdentifier>::from_platform(
                 NativeHostPlatform::WindowsAarch64
             ),
-            None
+            Some(JavaHostTarget::WindowsAarch64)
+        );
+        assert_eq!(
+            JavaHostTarget::WindowsAarch64.jni_library_filename("demo"),
+            "demo_jni.dll"
         );
     }
 

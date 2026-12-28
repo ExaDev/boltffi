@@ -17,6 +17,7 @@ impl JvmNativePackageLayout {
             JavaHostTarget::LinuxX86_64,
             JavaHostTarget::LinuxAarch64,
             JavaHostTarget::WindowsX86_64,
+            JavaHostTarget::WindowsAarch64,
         ]
         .into_iter()
         .filter(|host_target| !requested_host_targets.contains(host_target))
@@ -41,7 +42,7 @@ impl JvmNativePackageLayout {
                         host_directory.join(host_target.shared_library_filename(library_name));
                     remove_file_if_exists(&library_path)?;
                     match host_target {
-                        JavaHostTarget::WindowsX86_64 => {
+                        JavaHostTarget::WindowsX86_64 | JavaHostTarget::WindowsAarch64 => {
                             remove_file_if_exists(&library_path.with_extension("pdb"))
                         }
                         JavaHostTarget::DarwinArm64 | JavaHostTarget::DarwinX86_64 => {

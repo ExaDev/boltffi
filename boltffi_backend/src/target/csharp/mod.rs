@@ -1437,6 +1437,63 @@ mod tests {
     }
 
     #[test]
+    fn a_record_field_can_have_the_name_of_its_type() {
+        let bindings = bindings(
+            r#"
+            #[repr(u8)]
+            #[data]
+            pub enum Mode { Fast, Slow }
+
+            #[repr(C)]
+            #[data]
+            pub struct Point { pub x: i32 }
+
+            #[data]
+            pub struct Service { pub name: String }
+
+            #[data]
+            pub enum Cause { Named(String), Unknown }
+
+            #[data]
+            pub struct Plan {
+                pub mode: Mode,
+                pub point: Point,
+                pub service: Option<Service>,
+                pub cause: Vec<Cause>,
+            }
+
+            #[data]
+            pub struct Settings {
+                pub name: String,
+                #[boltffi::default(Mode::Slow)]
+                pub mode: Mode,
+            }
+
+            #[export]
+            pub fn plan(settings: Settings) -> Plan { loop {} }
+            "#,
+        );
+        let output = target(CSharpHost::new())
+            .render(&bindings)
+            .expect("records should render");
+
+        let plan = file(&output, "Plan.cs");
+        for expected in [
+            "global::Demo.Mode Mode,",
+            "global::Demo.Point Point,",
+            "global::Demo.Service? Service,",
+            "global::Demo.Cause[] Cause",
+            "(global::Demo.Mode)reader.",
+            "global::Demo.Point.Decode(reader)",
+            "global::Demo.Service.Decode(reader)",
+            "reader.ReadArray(reader => global::Demo.Cause.Decode(reader))",
+        ] {
+            assert!(plan.contains(expected), "{expected}\n{plan}");
+        }
+        assert!(file(&output, "Settings.cs").contains(": this(Name, global::Demo.Mode.Slow)"));
+    }
+
+    #[test]
     fn csharp_target_emits_copy_support_for_standalone_wire_types() {
         for source in [
             r#"
