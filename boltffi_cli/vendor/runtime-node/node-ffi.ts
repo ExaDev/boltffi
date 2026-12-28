@@ -84,7 +84,7 @@ const MAY_CALL_BACK = "function";
 const libraries: FfiLibrary[] = [];
 
 /** The module `node:ffi`, or nothing where this process has none: before Node.js 26.1, in a build without it, or when it is switched off, which is the default before Node.js 26.9. */
-function builtin(): Ffi | undefined {
+export function builtin(): Ffi | undefined {
   return process.getBuiltinModule?.("node:ffi") as Ffi | undefined;
 }
 
@@ -96,7 +96,11 @@ export function load(base: string, name: string, abi: FfiAbi): NativeBinding {
       `This package needs node:ffi, which this process of Node.js ${process.version} does not offer. Node.js has it from 26.9 on, and from 26.1 on with --experimental-ffi.`
     );
   }
-  const path = nativeFile(base, `${name}.${ffi.suffix}`);
+  return bind(ffi, nativeFile(base, `${name}.${ffi.suffix}`), abi);
+}
+
+/** Binds the library at `path` through `ffi`. */
+export function bind(ffi: Ffi, path: string, abi: FfiAbi): NativeBinding {
   const library = new ffi.DynamicLibrary(path);
   libraries.push(library);
   let environment = 0;
@@ -140,6 +144,7 @@ export function load(base: string, name: string, abi: FfiAbi): NativeBinding {
   const drain = wrap("ffi_drain", "v(e)");
   const takeCallback = wrap("ffi_take_callback", "p(p)");
 
+  // Everything that this process may refuse to `node:ffi` happens here, before a package has settled on it.
   const callback = library.registerCallback(
     DISPATCH,
     (slot: number, args: bigint, count: number, returned: bigint, size: number) => {

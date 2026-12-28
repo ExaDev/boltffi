@@ -54,6 +54,7 @@ pub enum TargetSection {
     Ruby,
     NodeApi,
     NodeFfi,
+    Node,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -84,6 +85,8 @@ pub struct TargetsConfig {
     pub node_api: NodeConfig,
     #[serde(default)]
     pub node_ffi: NodeConfig,
+    #[serde(default)]
+    pub node: NodeConfig,
 }
 
 impl TargetsConfig {
@@ -101,6 +104,7 @@ impl TargetsConfig {
             TargetSection::Ruby => &self.ruby.cargo_args,
             TargetSection::NodeApi => &self.node_api.cargo_args,
             TargetSection::NodeFfi => &self.node_ffi.cargo_args,
+            TargetSection::Node => &self.node.cargo_args,
         }
     }
 }

@@ -822,6 +822,7 @@ impl Config {
             Target::Ruby => self.is_ruby_enabled(),
             Target::NodeApi => self.targets.node_api.enabled,
             Target::NodeFfi => self.targets.node_ffi.enabled,
+            Target::Node => self.targets.node.enabled,
         }
     }
 
@@ -937,6 +938,7 @@ impl Config {
         match node.section {
             TargetSection::NodeApi => Some(&self.targets.node_api),
             TargetSection::NodeFfi => Some(&self.targets.node_ffi),
+            TargetSection::Node => Some(&self.targets.node),
             _ => None,
         }
     }

@@ -16,6 +16,7 @@ pub enum Target {
     Ruby,
     NodeApi,
     NodeFfi,
+    Node,
 }
 
 impl Target {
@@ -35,6 +36,7 @@ impl Target {
             Target::Ruby => "ruby",
             Target::NodeApi => "node_api",
             Target::NodeFfi => "node_ffi",
+            Target::Node => "node",
         }
     }
 }

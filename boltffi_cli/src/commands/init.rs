@@ -144,6 +144,7 @@ fn create_default_config(package_name: &str) -> Config {
             ruby: RubyConfig::default(),
             node_api: NodeConfig::default(),
             node_ffi: NodeConfig::default(),
+            node: NodeConfig::default(),
         },
     }
 }

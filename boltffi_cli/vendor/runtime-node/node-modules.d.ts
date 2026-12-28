@@ -13,6 +13,8 @@ declare module "node:process" {
     readonly platform: string;
     readonly arch: string;
     readonly version: string;
+    /** Absent unless the process runs under the permission model. */
+    readonly permission?: { has(scope: string): boolean };
     readonly report?: { getReport(): object };
     dlopen(module: object, path: string): void;
     /** Absent before Node.js 22.3. */

@@ -10,3 +10,8 @@ module_name = "fixture"
 enabled = true
 output = "../dist/node-ffi/fixture"
 module_name = "fixture"
+
+[targets.node]
+enabled = true
+output = "../dist/node/fixture"
+module_name = "fixture"

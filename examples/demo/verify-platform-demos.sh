@@ -158,7 +158,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         *)
             printf 'Unknown argument: %s\n' "$1" >&2
-            printf 'Usage: %s [--platform <apple|kotlin|java|csharp|wasm|python|dart|c|ruby|node-api|node-ffi>] [--python <interpreter>] [--ruby <interpreter>] [--host-defaults]\n' "$0" >&2
+            printf 'Usage: %s [--platform <apple|kotlin|java|csharp|wasm|python|dart|c|ruby|node-api|node-ffi|node>] [--python <interpreter>] [--ruby <interpreter>] [--host-defaults]\n' "$0" >&2
             exit 2
             ;;
     esac
@@ -224,6 +224,10 @@ for selected_platform in "${selected_platforms[@]}"; do
             ;;
         node-api | node-ffi)
             run_step "$selected_platform demo" "$node_dir/test-demo.sh" "$selected_platform"
+            ;;
+        node)
+            node_loader="$(node -p 'process.getBuiltinModule("node:ffi") ? "node-ffi" : "node-api"' 2>/dev/null)"
+            run_step "node demo" "$node_dir/test-demo.sh" node "$node_loader"
             ;;
         *)
             printf 'Unsupported demo platform: %s\n' "$selected_platform" >&2

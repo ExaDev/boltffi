@@ -10,8 +10,13 @@ interface Addon extends Omit<NativeBinding, "kind" | "listen"> {
 
 /** Loads the addon `name` of the package whose root module is at `base`. */
 export function load(base: string, name: string, _abi: NativeAbi): NativeBinding {
+  return addon(nativeFile(base, `${name}.node`));
+}
+
+/** Loads the addon at `path`. */
+export function addon(path: string): NativeBinding {
   const module: { exports: Addon } = { exports: {} as Addon };
-  process.dlopen(module, nativeFile(base, `${name}.node`));
+  process.dlopen(module, path);
   const { exports, open, addressOf, copyOut, copyIn, takeCallback, setActive } = module.exports;
   return {
     kind: "node-api",

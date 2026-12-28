@@ -72,7 +72,24 @@ impl NodeTarget {
         engines: ">=26.1",
     };
 
-    pub(crate) const ALL: &'static [Self] = &[Self::NODE_API, Self::NODE_FFI];
+    /// One library that `node:ffi` can call and that is a Node-API addon for every process without it.
+    pub(crate) const NODE: Self = Self {
+        target: Target::Node,
+        section: TargetSection::Node,
+        command: "node",
+        loader: "node-auto",
+        runtime: &[
+            "node-api.ts",
+            "node-auto.ts",
+            "node-ffi.ts",
+            "node-ffi-pump.ts",
+        ],
+        node_ffi: true,
+        node_api: true,
+        engines: ">=22",
+    };
+
+    pub(crate) const ALL: &'static [Self] = &[Self::NODE_API, Self::NODE_FFI, Self::NODE];
 
     fn host(self, config: &Config, artifact_name: &str) -> Result<NodeHost> {
         let host = NodeHost::new(config.node_module_name(self), self.loader, artifact_name)

@@ -485,7 +485,8 @@ impl Generation {
             | Target::CSharp
             | Target::Dart
             | Target::NodeApi
-            | Target::NodeFfi => {
+            | Target::NodeFfi
+            | Target::Node => {
                 let bindings = self.bindings::<Native>()?;
                 self.render_native_bindings(target, &bindings)
             }
@@ -533,7 +534,9 @@ impl Generation {
             Target::CSharp => self.render_csharp_bindings(bindings),
             Target::Dart => self.render_dart_bindings(bindings),
             Target::C => self.render_c_bindings(bindings),
-            Target::NodeApi | Target::NodeFfi => self.render_node_bindings(target, bindings),
+            Target::NodeApi | Target::NodeFfi | Target::Node => {
+                self.render_node_bindings(target, bindings)
+            }
             Target::Swift | Target::TypeScript | Target::Header | Target::DartWeb => {
                 Err(GenerationError::UnsupportedTarget { target })
             }
