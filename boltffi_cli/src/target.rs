@@ -775,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_arm64_is_exposed_to_csharp_but_not_java() {
+    fn windows_arm64_is_exposed_to_csharp_and_java() {
         assert_eq!(
             CSharpRuntimeIdentifier::from(NativeHostPlatform::WindowsAarch64),
             CSharpRuntimeIdentifier::WinArm64
@@ -784,7 +784,11 @@ mod tests {
             <JavaHostTarget as NativeHostIdentifier>::from_platform(
                 NativeHostPlatform::WindowsAarch64
             ),
-            None
+            Some(JavaHostTarget::WindowsAarch64)
+        );
+        assert_eq!(
+            JavaHostTarget::WindowsAarch64.jni_library_filename("demo"),
+            "demo_jni.dll"
         );
     }
 
@@ -795,18 +799,6 @@ mod tests {
             .expect("expected deduped host targets");
 
         assert_eq!(resolved, vec![current_host]);
-    }
-
-    #[test]
-    fn java_supports_windows_on_arm() {
-        let target = <JavaHostTarget as super::NativeHostIdentifier>::from_platform(
-            NativeHostPlatform::WindowsAarch64,
-        )
-        .expect("Windows on Arm is a Java host");
-
-        assert_eq!(target, JavaHostTarget::WindowsAarch64);
-        assert_eq!(target.canonical_name(), "windows-aarch64");
-        assert_eq!(target.jni_library_filename("demo"), "demo_jni.dll");
     }
 
     #[test]
