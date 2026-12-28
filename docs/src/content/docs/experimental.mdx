@@ -14,6 +14,7 @@ Java, C#, and Python bindings are generally available and no longer require expe
 | Dart target | `dart` | In progress |
 | Kotlin Multiplatform target | `kotlin_multiplatform` | Initial JVM/Android actuals |
 | C target | `c` | Synchronous APIs; see [limits](#c) |
+| `node:ffi` target | `node_ffi` | The surface of the TypeScript target, with threads; see [Node.js](#nodejs) |
 | TS async streams | `typescript.async_streams` | Functional |
 
 ## Enabling
@@ -63,6 +64,27 @@ C supports synchronous functions and methods, classes, records, enums with or wi
 - [C packaging](/docs/packaging#c-experimental) is host-only. Cross-compilation through Cargo target selection is not supported.
 
 These limits do not exclude records with strings, data enums, options, nested collections, maps, or custom types from synchronous functions. The generated header and skipped-declaration report describe the API available for a particular library.
+
+### Node.js
+
+**Key:** `node_ffi`
+
+Set `targets.node_ffi.enabled = true`, then run `boltffi pack node-ffi --experimental` to build an npm package around a shared library. Node.js loads it through the built-in module `node:ffi`, which it has from version 26.9 on, and from 26.1 on with `--experimental-ffi`. The module declares the same functions, classes and types as the [WASM package](/docs/packaging#wasm-packaging), but the library is native code in the Node.js process: it can use the operating system and threads.
+
+- Rust can call a callback, wake a future and push to a stream from any thread. BoltFFI brings the call to the thread that runs the JavaScript. The calling thread waits for the answer, so a synchronous function must not block on a thread that calls back into JavaScript.
+- An exception from a callback without an error type reaches the JavaScript caller once Rust has returned. Rust continues with a zero value until then.
+- `usize` and `isize` are `number`. A value that a `number` cannot hold exactly throws a `RangeError`.
+- A pending future and a stream that somebody waits for keep the process alive.
+- Each worker thread that imports the package has its own objects and callbacks.
+- Declarations that the TypeScript target skips are skipped here too, for example a function that returns a closure.
+
+Some points come from `node:ffi` itself:
+
+- `node:ffi` is experimental, and Node.js prints a warning when a process first uses it. `--disable-warning=ExperimentalWarning` hides it.
+- `node:ffi` has no type for a C struct and ends the process when C calls JavaScript from another thread. BoltFFI therefore links a small C layer to the library. It passes structs by address and queues calls from other threads, which a worker thread waits for.
+- A process with `--permission` needs `--allow-ffi` and `--allow-worker`.
+
+[Node.js packaging](/docs/packaging#nodejs-experimental) describes the package.
 
 ### TypeScript Async Streams
 

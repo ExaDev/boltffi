@@ -644,6 +644,46 @@ boltffi generate csharp
 This writes only the `.cs` files to `dist/csharp/`. You are responsible for building and shipping
 the matching Rust `cdylib` alongside your application.
 
+## Node.js (Experimental)
+
+```toml
+[targets.node_ffi]
+enabled = true
+
+[targets.node_ffi.npm]
+package_name = "@example/mylib"
+```
+
+```bash
+npm install -g typescript
+boltffi pack node-ffi --experimental --release
+```
+
+The library target in `Cargo.toml` needs the `staticlib` crate type. The machine that packs needs a C compiler, as for the JVM target. The machine that installs the package needs only Node.js 26.9 or later, or 26.1 with `--experimental-ffi`.
+
+```
+dist/node-ffi/
+├── package.json
+├── mylib.js               # Generated bindings
+├── mylib.d.ts             # TypeScript declarations
+├── mylib_abi.js           # What the bindings know about the library
+├── runtime/               # BoltFFI runtime, so the package has no dependencies
+└── native/
+    └── darwin-arm64/
+        └── mylib.dylib    # Rust library
+```
+
+Import the package like any other module. The library loads synchronously:
+
+```typescript
+import { greet } from "@example/mylib";
+import { wireErr } from "@example/mylib/runtime";
+```
+
+`@example/mylib/runtime` exports the helpers that callbacks need, such as `wireOk`, `wireErr` and `BoltFFICancelledError`.
+
+The runtime looks for `native/<platform>-<architecture>/`, named as Node.js names them, with `-musl` at the end on Linux distributions that use musl. `host_targets` builds for more than one platform where the toolchain can cross-compile. Otherwise pack on each platform and copy the `native` directories into one package.
+
 ## WASM Packaging
 
 Package everything for WebAssembly:

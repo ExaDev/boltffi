@@ -139,6 +139,7 @@ The generated bindings use each language's idioms. Swift gets async/await. Kotli
 | Python   | Full support |
 | C++      | Planned      |
 | Ruby     | Planned      |
+| Node.js  | [Experimental, through `node:ffi`](https://boltffi.dev/docs/experimental#nodejs) |
 | Dart     | In progress  |
 | Scala    | Planned      |
 | Go       | Planned      |
