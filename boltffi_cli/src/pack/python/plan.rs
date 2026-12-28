@@ -79,10 +79,9 @@ impl PythonPackagingPlan {
         cli_python_interpreters: &[String],
     ) -> Result<Self> {
         let host_platform = NativeHostPlatform::current()
-            .filter(|platform| *platform != NativeHostPlatform::WindowsAarch64)
             .ok_or_else(|| CliError::CommandFailed {
                 command:
-                    "python packaging is only supported on darwin-arm64, darwin-x86_64, linux-x86_64, linux-aarch64, and windows-x86_64 hosts".to_string(),
+                    "python packaging is only supported on darwin-arm64, darwin-x86_64, linux-x86_64, linux-aarch64, windows-x86_64, and windows-aarch64 hosts".to_string(),
                 status: None,
             })?;
         let module_name = config.python_module_name();
