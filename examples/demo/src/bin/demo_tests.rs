@@ -19,6 +19,7 @@ const TARGETS: &[&str] = &[
     "dart",
     "c",
     "ruby",
+    "node",
 ];
 
 type AppResult<T> = Result<T, String>;
@@ -718,6 +719,15 @@ fn platform_scans(repo_root: &Path) -> Vec<PlatformScan> {
             name: "ruby",
             roots: vec![repo_root.join("examples/platforms/ruby/tests")],
             suffixes: &["rb"],
+        },
+        // The Node.js targets run the suites of the wasm demo, and a few of their own.
+        PlatformScan {
+            name: "node",
+            roots: vec![
+                repo_root.join("examples/platforms/wasm/tests"),
+                repo_root.join("examples/platforms/node/tests"),
+            ],
+            suffixes: &["js", "mjs", "ts"],
         },
     ]
 }

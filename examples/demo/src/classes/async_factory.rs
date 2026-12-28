@@ -32,6 +32,11 @@ impl AsyncFactory {
             details = "The TypeScript demo does not yet exercise async class initializers."
         ),
         exclude(
+            node,
+            reason = ExclusionReason::CoverageGap,
+            details = "This class is currently enabled only for the C# demo."
+        ),
+        exclude(
             python,
             reason = ExclusionReason::CoverageGap,
             details = "The Python demo does not yet exercise async class initializers."

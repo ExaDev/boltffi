@@ -44,6 +44,11 @@ use boltffi::*;
         ruby,
         reason = ExclusionReason::ImplementationGap,
         details = "the Ruby target does not support callbacks or closures yet"
+    ),
+    exclude(
+        node,
+        reason = ExclusionReason::CoverageGap,
+        details = "This regression fixture is currently enabled only for the C# demo."
     )
 )]
 #[export]

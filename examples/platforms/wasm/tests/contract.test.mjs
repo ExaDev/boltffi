@@ -8,7 +8,8 @@ const testsRoot = dirname(fileURLToPath(import.meta.url));
 const wasmRoot = dirname(testsRoot);
 const repositoryRoot = dirname(dirname(dirname(wasmRoot)));
 const rustSourceRoot = join(repositoryRoot, "examples", "demo", "src");
-const generatedDeclarationPath = join(wasmRoot, "dist", "demo.d.ts");
+const generatedDeclarationPath =
+  process.env.BOLTFFI_DEMO_DECLARATIONS ?? join(wasmRoot, "dist", "demo.d.ts");
 
 const unsupportedTopLevelFunctions = new Set([
   "async_fns/mod.rs::asyncResumedThreadName",
@@ -25,6 +26,11 @@ const featureScopedRustFiles = new Set([
   "classes/async_factory.rs",
   "records/mutable.rs",
 ]);
+
+// The Node.js targets run this suite against a library that is not wasm.
+if (process.env.BOLTFFI_DEMO_DECLARATIONS !== undefined) {
+  featureScopedRustFiles.add("wasm_interop.rs");
+}
 
 const tsKeywords = new Set([
   "break",
