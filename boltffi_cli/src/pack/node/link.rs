@@ -171,6 +171,7 @@ mod tests {
             (JavaHostTarget::LinuxX86_64, "x86_64-unknown-linux-musl"),
             (JavaHostTarget::LinuxAarch64, "aarch64-unknown-linux-gnu"),
             (JavaHostTarget::WindowsX86_64, "x86_64-pc-windows-msvc"),
+            (JavaHostTarget::WindowsAarch64, "aarch64-pc-windows-msvc"),
         ]
         .map(|(host, triple)| platform_name(host, triple));
 
@@ -183,6 +184,7 @@ mod tests {
                 "linux-x64-musl",
                 "linux-arm64",
                 "win32-x64",
+                "win32-arm64",
             ]
         );
     }

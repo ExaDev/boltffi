@@ -636,7 +636,7 @@ Enable the target with `--experimental` or `experimental = ["node_api"]` at the 
   - `pack` leaves the libraries of other platforms below `{output}/native/`, so one directory can collect the results of several hosts.
 - `module_name` (string, optional): Name of the generated module.
   - Default: `{package.name}` in lower case, with an underscore for every character that is neither a letter nor a digit
-- `host_targets` (array of strings, optional): Platforms to build a library for: `current`, `darwin-arm64`, `darwin-x86_64`, `linux-x86_64`, `linux-aarch64`, `windows-x86_64`.
+- `host_targets` (array of strings, optional): Platforms to build a library for: `current`, `darwin-arm64`, `darwin-x86_64`, `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, `windows-aarch64`.
   - Default: `["current"]`
 - `cargo_args` (array of strings): Arguments for every cargo invocation that builds this target.
 - Unknown keys fail.
