@@ -40,6 +40,7 @@ experimental = ["typescript.async_streams"]
 Experimental targets:
 - `dart`
 - `kotlin_multiplatform`
+- `node_api`
 - `ruby`
 
 Experimental features:
@@ -78,6 +79,7 @@ Each `[targets.<name>]` table listed below also accepts `cargo_args` (array of s
 | `[targets.csharp]` | `generate csharp`, `pack csharp` |
 | `[targets.c]` | `generate c`, `pack c` |
 | `[targets.ruby]` | `generate ruby`, `pack ruby` |
+| `[targets.node_api]` | `generate node-api`, `pack node-api` |
 
 `generate all`, `build all`, `pack all`, and `release` apply each target's `cargo_args` to that target only.
 
@@ -614,6 +616,39 @@ previous C package build.
 See [C linking and ownership](https://www.boltffi.dev/docs/c) for consumption and
 [experimental C limits](https://www.boltffi.dev/docs/experimental#c) for the
 remaining API restrictions.
+
+## Node.js
+
+### `[targets.node_api]` (experimental, optional)
+
+Enable the target with `--experimental` or `experimental = ["node_api"]` at the top level.
+
+`pack node-api` builds the Rust library, links it with generated C into a Node-API addon, and writes an npm package. The package runs on Node.js 22 and later without a compiler, node-gyp or Node.js headers. See [Node.js packaging](https://www.boltffi.dev/docs/packaging#nodejs-experimental).
+
+- `enabled` (bool): Whether generation and packaging are active.
+  - Default: `false`
+- `output` (path): Directory of the npm package.
+  - Default: `dist/node-api`
+  - `pack` leaves the libraries of other platforms below `{output}/native/`, so one directory can collect the results of several hosts.
+- `module_name` (string, optional): Name of the generated module.
+  - Default: `{package.name}` in lower case, with an underscore for every character that is neither a letter nor a digit
+- `host_targets` (array of strings, optional): Platforms to build a library for: `current`, `darwin-arm64`, `darwin-x86_64`, `linux-x86_64`, `linux-aarch64`, `windows-x86_64`.
+  - Default: `["current"]`
+- `cargo_args` (array of strings): Arguments for every cargo invocation that builds this target.
+- Unknown keys fail.
+
+The Rust library target must include the `staticlib` crate type.
+
+### `[targets.node_api.npm]` (optional)
+
+- `package_name` (string): Name in `package.json`.
+  - Default: `{package.name}`
+- `version` (string): Version in `package.json`.
+  - Default: `{package.version}`
+- `license` (string): License in `package.json`.
+  - Default: `{package.license}`
+- `repository` (string): Repository in `package.json`.
+  - Default: `{package.repository}`
 
 ## Ruby
 
