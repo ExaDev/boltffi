@@ -1,18 +1,19 @@
 use askama::Template as AskamaTemplate;
 use boltffi_binding::{
     ByteSize, DirectValueType, DirectVectorElementType, EnumDecl, StreamDecl, StreamItemPlanRender,
-    StreamMode, TypeRef, Wasm32, wasm32,
+    StreamMode, TypeRef,
 };
 
 use crate::core::{Emitted, Error, RenderContext, Result};
 
+use super::super::surface::{Placement, TypeScriptSurface};
 use super::super::{
     codec::{ReadKind, Reader},
     name_style::Name,
     primitive::Scalar,
     syntax::{Expression, Identifier, MemberName, TypeName},
 };
-use super::{Type, direct_vector::DirectVector, returned::Layout};
+use super::{Type, direct_vector::DirectVector};
 
 #[derive(AskamaTemplate)]
 #[template(path = "target/typescript/stream.ts", escape = "none")]
@@ -41,14 +42,14 @@ struct Item {
     encoded_array: Option<Identifier>,
 }
 
-struct ItemRenderer<'context> {
-    context: &'context RenderContext<'context, Wasm32>,
+struct ItemRenderer<'context, S: TypeScriptSurface> {
+    context: &'context RenderContext<'context, S>,
 }
 
 impl Stream {
-    pub fn from_declaration(
-        declaration: &StreamDecl<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    pub fn from_declaration<S: TypeScriptSurface>(
+        declaration: &StreamDecl<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let mode = declaration.mode();
         let protocol = declaration.protocol();
@@ -78,7 +79,7 @@ impl Stream {
             poll: Identifier::parse(protocol.poll().name().as_str())?,
             unsubscribe: Identifier::parse(protocol.unsubscribe().name().as_str())?,
             free: Identifier::parse(protocol.free().name().as_str())?,
-            returned_buffer_size: Layout::BUFFER.size(),
+            returned_buffer_size: S::BUFFER.size(),
         })
     }
 
@@ -94,7 +95,7 @@ impl Stream {
     }
 }
 
-impl<'plan> StreamItemPlanRender<'plan, Wasm32> for ItemRenderer<'_> {
+impl<'plan, S: TypeScriptSurface> StreamItemPlanRender<'plan, S> for ItemRenderer<'_, S> {
     type Output = Result<Item>;
 
     fn direct(&mut self, ty: &'plan DirectValueType, size: ByteSize) -> Self::Output {
@@ -106,7 +107,7 @@ impl<'plan> StreamItemPlanRender<'plan, Wasm32> for ItemRenderer<'_> {
                     .ok_or_else(|| Stream::unsupported("direct stream primitive"))?;
                 let vector = DirectVector::outgoing(&element, self.context)?;
                 Ok(Item {
-                    ty: Type::primitive(*primitive)?,
+                    ty: Type::primitive::<S>(*primitive)?,
                     size,
                     bulk: Some(vector.borrow_method()),
                     direct_decode: None,
@@ -146,7 +147,7 @@ impl<'plan> StreamItemPlanRender<'plan, Wasm32> for ItemRenderer<'_> {
                     bulk: None,
                     direct_decode: Some(Expression::call(
                         Expression::identifier(reader),
-                        Scalar::new(enumeration.repr().primitive())?.read_method(),
+                        Scalar::new::<S>(enumeration.repr().primitive())?.read_method(),
                         Default::default(),
                     )),
                     encoded_decode: None,
@@ -160,16 +161,16 @@ impl<'plan> StreamItemPlanRender<'plan, Wasm32> for ItemRenderer<'_> {
         &mut self,
         ty: &'plan TypeRef,
         read: &'plan boltffi_binding::ReadPlan,
-        shape: wasm32::BufferShape,
+        shape: S::BufferShape,
     ) -> Self::Output {
-        if !matches!(shape, wasm32::BufferShape::Buffer) {
+        if S::placement(shape) != Placement::Buffer {
             return Err(Stream::unsupported("encoded stream item shape"));
         }
         let decoded =
             read.render_with(&mut Reader::new(Identifier::known("reader"), self.context))?;
         let encoded_array = match decoded.kind() {
             Some(ReadKind::Primitive(primitive)) => {
-                Some(Scalar::new(primitive)?.read_array_method())
+                Some(Scalar::new::<S>(primitive)?.read_array_method())
             }
             Some(
                 ReadKind::String

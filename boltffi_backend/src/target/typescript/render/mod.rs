@@ -27,5 +27,6 @@ pub use enumeration::Enumeration;
 pub use function::Function;
 pub use module::Module;
 pub use record::Record;
+pub use returned::Layout;
 pub use stream::Stream;
 pub use type_name::Type;

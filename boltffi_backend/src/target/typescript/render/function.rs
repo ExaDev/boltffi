@@ -1,13 +1,14 @@
 use askama::Template as AskamaTemplate;
 use boltffi_binding::{
-    CallbackId, CanonicalName, ClassId, Closure, ClosureRegistration, Crossing, DefaultValue,
-    DirectValueType, DirectVectorElementType, Encoded, EnumDecl, EnumId, FunctionDecl,
-    HandlePresence, HandleTarget, InitializerDecl, MethodDecl, NativeSymbol, Param, Primitive,
-    Receive, RecordDecl, RecordId, Signature, TypeRef, Wasm32, wasm32,
+    CallbackId, CanonicalName, ClassId, Closure, Crossing, DefaultValue, DirectValueType,
+    DirectVectorElementType, Encoded, EnumDecl, EnumId, FunctionDecl, HandlePresence, HandleTarget,
+    InitializerDecl, MethodDecl, NativeSymbol, Param, Primitive, Receive, RecordDecl, RecordId,
+    Signature, TypeRef,
 };
 
 use crate::core::{CoverageMode, Diagnostic, Emitted, Error, RenderContext, Result};
 
+use super::super::surface::{FutureSymbols, OptionCarrier, Placement, TypeScriptSurface};
 use super::super::{
     codec::{ReadKind, Reader, SizeKind, Sizer, WriteKind, Writer},
     name_style::Name,
@@ -16,7 +17,7 @@ use super::super::{
         Type,
         direct_vector::DirectVector,
         returned::{FallibleLayout, Layout, ReturnArea, ReturnedRecord},
-        scalar_option::ScalarOption,
+        scalar_option::{ScalarOption, TaggedOption},
     },
     syntax::{
         ArgumentList, Expression, Identifier, MemberName, MethodDeclaration, Statement, TypeName,
@@ -101,6 +102,10 @@ enum ReturnConversion {
     ScalarOptionEnum {
         unpack: Identifier,
         enum_type: TypeName,
+    },
+    TaggedOption {
+        option: TaggedOption,
+        enum_type: Option<TypeName>,
     },
     ClassHandle {
         class: TypeName,
@@ -224,9 +229,9 @@ enum ReceiverOwner {
 }
 
 impl Function {
-    pub fn from_declaration(
-        declaration: &FunctionDecl<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    pub fn from_declaration<S: TypeScriptSurface>(
+        declaration: &FunctionDecl<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Self::from_callable(
             declaration.name(),
@@ -241,20 +246,20 @@ impl Function {
         Ok(Emitted::primary(AskamaTemplate::render(self)?))
     }
 
-    pub fn record_methods(
+    pub fn record_methods<S: TypeScriptSurface>(
         owner: RecordId,
-        initializers: &[InitializerDecl<Wasm32>],
-        methods: &[MethodDecl<Wasm32, NativeSymbol>],
-        context: &RenderContext<Wasm32>,
+        initializers: &[InitializerDecl<S>],
+        methods: &[MethodDecl<S, NativeSymbol>],
+        context: &RenderContext<S>,
     ) -> Result<(Vec<MethodDeclaration>, Vec<Diagnostic>)> {
         Self::owned_methods(ReceiverOwner::Record(owner), initializers, methods, context)
     }
 
-    pub fn c_style_enum_methods(
+    pub fn c_style_enum_methods<S: TypeScriptSurface>(
         owner: EnumId,
-        initializers: &[InitializerDecl<Wasm32>],
-        methods: &[MethodDecl<Wasm32, NativeSymbol>],
-        context: &RenderContext<Wasm32>,
+        initializers: &[InitializerDecl<S>],
+        methods: &[MethodDecl<S, NativeSymbol>],
+        context: &RenderContext<S>,
     ) -> Result<(Vec<MethodDeclaration>, Vec<Diagnostic>)> {
         Self::owned_methods(
             ReceiverOwner::CStyleEnum(owner),
@@ -264,11 +269,11 @@ impl Function {
         )
     }
 
-    pub fn data_enum_methods(
+    pub fn data_enum_methods<S: TypeScriptSurface>(
         owner: EnumId,
-        initializers: &[InitializerDecl<Wasm32>],
-        methods: &[MethodDecl<Wasm32, NativeSymbol>],
-        context: &RenderContext<Wasm32>,
+        initializers: &[InitializerDecl<S>],
+        methods: &[MethodDecl<S, NativeSymbol>],
+        context: &RenderContext<S>,
     ) -> Result<(Vec<MethodDeclaration>, Vec<Diagnostic>)> {
         Self::owned_methods(
             ReceiverOwner::DataEnum(owner),
@@ -278,9 +283,9 @@ impl Function {
         )
     }
 
-    pub fn from_class_initializer(
-        initializer: &InitializerDecl<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    pub fn from_class_initializer<S: TypeScriptSurface>(
+        initializer: &InitializerDecl<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Self::from_callable_with_failure(
             initializer.name(),
@@ -292,10 +297,10 @@ impl Function {
         )
     }
 
-    pub fn from_class_method(
-        method: &MethodDecl<Wasm32, NativeSymbol>,
+    pub fn from_class_method<S: TypeScriptSurface>(
+        method: &MethodDecl<S, NativeSymbol>,
         class: &TypeName,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Self::from_callable(
             method.name(),
@@ -336,18 +341,14 @@ impl Function {
         ))
     }
 
-    pub fn callback_method(
-        method: &boltffi_binding::CallbackLocalMethodDecl<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    pub fn callback_method<S: TypeScriptSurface>(
+        method: &boltffi_binding::CallbackLocalMethodDecl<S>,
+        symbol: &str,
+        context: &RenderContext<S>,
     ) -> Result<MethodDeclaration> {
-        let symbol = method
-            .target()
-            .segments()
-            .last()
-            .ok_or_else(|| Self::unsupported("callback local method target"))?;
         Self::from_callable(
             method.name(),
-            symbol.as_str(),
+            symbol,
             method.callable(),
             Some(CallReceiver::callback()),
             context,
@@ -355,11 +356,11 @@ impl Function {
         .render_class_method(false)
     }
 
-    pub fn constant_accessor(
+    pub fn constant_accessor<S: TypeScriptSurface>(
         name: &boltffi_binding::CanonicalName,
         symbol: &NativeSymbol,
-        callable: &Signature<Wasm32>,
-        context: &RenderContext<Wasm32>,
+        callable: &Signature<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Self::from_callable(name, symbol.name().as_str(), callable, None, context)
     }
@@ -385,9 +386,9 @@ impl Function {
         &self.returns
     }
 
-    fn from_initializer(
-        initializer: &InitializerDecl<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    fn from_initializer<S: TypeScriptSurface>(
+        initializer: &InitializerDecl<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Self::from_callable(
             initializer.name(),
@@ -398,10 +399,10 @@ impl Function {
         )
     }
 
-    fn from_record_method(
-        method: &MethodDecl<Wasm32, NativeSymbol>,
+    fn from_record_method<S: TypeScriptSurface>(
+        method: &MethodDecl<S, NativeSymbol>,
         owner: RecordId,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Self::from_callable(
             method.name(),
@@ -416,10 +417,10 @@ impl Function {
         )
     }
 
-    fn from_enum_method(
-        method: &MethodDecl<Wasm32, NativeSymbol>,
+    fn from_enum_method<S: TypeScriptSurface>(
+        method: &MethodDecl<S, NativeSymbol>,
         owner: ReceiverOwner,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Self::from_callable(
             method.name(),
@@ -434,10 +435,10 @@ impl Function {
         )
     }
 
-    fn from_owned_initializer(
-        initializer: &InitializerDecl<Wasm32>,
+    fn from_owned_initializer<S: TypeScriptSurface>(
+        initializer: &InitializerDecl<S>,
         owner: ReceiverOwner,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let mut function = Self::from_initializer(initializer, context)?;
         if matches!(owner, ReceiverOwner::CStyleEnum(_))
@@ -473,11 +474,11 @@ impl Function {
         ))
     }
 
-    fn owned_methods(
+    fn owned_methods<S: TypeScriptSurface>(
         owner: ReceiverOwner,
-        initializers: &[InitializerDecl<Wasm32>],
-        methods: &[MethodDecl<Wasm32, NativeSymbol>],
-        context: &RenderContext<Wasm32>,
+        initializers: &[InitializerDecl<S>],
+        methods: &[MethodDecl<S, NativeSymbol>],
+        context: &RenderContext<S>,
     ) -> Result<(Vec<MethodDeclaration>, Vec<Diagnostic>)> {
         initializers
             .iter()
@@ -556,12 +557,12 @@ impl Function {
         })
     }
 
-    fn from_callable(
+    fn from_callable<S: TypeScriptSurface>(
         name: &boltffi_binding::CanonicalName,
         symbol: &str,
-        callable: &Signature<Wasm32>,
+        callable: &Signature<S>,
         receiver: Option<CallReceiver>,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Self::from_callable_with_failure(
             name,
@@ -573,13 +574,13 @@ impl Function {
         )
     }
 
-    fn from_callable_with_failure(
+    fn from_callable_with_failure<S: TypeScriptSurface>(
         name: &boltffi_binding::CanonicalName,
         symbol: &str,
-        callable: &Signature<Wasm32>,
+        callable: &Signature<S>,
         receiver: Option<CallReceiver>,
         failure_policy: FailurePolicy,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let failure = Failure::new(callable.error(), failure_policy, context)?;
         let parameters = receiver
@@ -618,7 +619,7 @@ impl Function {
         };
         let (pre_setup, call, asynchronous, async_options) = match callable.execution() {
             None => {
-                let area = failure.return_area(&returns);
+                let area = failure.return_area::<S>(&returns);
                 let arguments = area
                     .iter()
                     .map(ReturnArea::pointer)
@@ -630,7 +631,7 @@ impl Function {
                     .and_then(|receiver| receiver.mutation.as_ref())
                 {
                     Some(mutation) => mutation.render(native_call, &returns, &failure)?,
-                    None => failure.render(native_call, area.as_ref(), &returns)?,
+                    None => failure.render::<S>(native_call, area.as_ref(), &returns)?,
                 };
                 let call = match area {
                     Some(area) => area.around(call),
@@ -645,7 +646,7 @@ impl Function {
                 {
                     return Err(Self::unsupported("asynchronous mutable receiver"));
                 }
-                let async_call = returns.render_async(
+                let async_call = returns.render_async::<S>(
                     Self::native_call(symbol, arguments, &parameters)?,
                     protocol,
                     &failure,
@@ -700,10 +701,10 @@ impl Function {
 }
 
 impl CallReceiver {
-    fn value(
+    fn value<S: TypeScriptSurface>(
         owner: ReceiverOwner,
         receive: Receive,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Parameter::receiver(owner, receive, context).map(|(parameter, mutation)| Self {
             parameter: Some(parameter),
@@ -747,11 +748,11 @@ impl CallReceiver {
 }
 
 impl ReceiverMutation {
-    fn new(
+    fn new<S: TypeScriptSurface>(
         ty: TypeName,
         read: &boltffi_binding::ReadPlan,
         descriptor: Identifier,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let reader = Identifier::known("__boltffiReceiverReader");
         Ok(Self::Encoded {
@@ -835,14 +836,14 @@ impl ReceiverMutation {
 }
 
 impl Failure {
-    fn new(
-        error: Option<&Encoded<Wasm32>>,
+    fn new<S: TypeScriptSurface>(
+        error: Option<&Encoded<S>>,
         policy: FailurePolicy,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         match error {
             None => Ok(Self::None),
-            Some(error) if error.shape() == wasm32::BufferShape::Buffer => {
+            Some(error) if S::placement(error.shape()) == Placement::Buffer => {
                 let ty = error.ty();
                 let reader = Identifier::known("__boltffiErrorReader");
                 let decode = error
@@ -900,19 +901,19 @@ impl Failure {
         }
     }
 
-    fn render(
+    fn render<S: TypeScriptSurface>(
         &self,
         call: Expression,
         area: Option<&ReturnArea>,
         returns: &Return,
     ) -> Result<Vec<Statement>> {
         match self {
-            Self::None => returns.render(call, area),
+            Self::None => returns.render::<S>(call, area),
             Self::Encoded { value, action } => {
                 let at = area
                     .map(ReturnArea::pointer)
                     .ok_or_else(|| Function::unsupported("fallible return without return area"))?;
-                let layout = FallibleLayout::new(returns.layout());
+                let layout = FallibleLayout::new::<S>(returns.layout::<S>());
                 let (mut failure, value) = value.render(layout.error(at.clone()));
                 match action {
                     FailureAction::Throw(exception) => {
@@ -938,16 +939,16 @@ impl Failure {
                         ),
                         failure,
                     )))
-                    .chain(returns.read(layout.success(at))?)
+                    .chain(returns.read::<S>(layout.success(at))?)
                     .collect())
             }
         }
     }
 
-    fn return_area(&self, returns: &Return) -> Option<ReturnArea> {
-        match (self, returns.carrier()) {
+    fn return_area<S: TypeScriptSurface>(&self, returns: &Return) -> Option<ReturnArea> {
+        match (self, returns.carrier::<S>()) {
             (Self::Encoded { .. }, _) => Some(ReturnArea::new(
-                FallibleLayout::new(returns.layout()).size(),
+                FallibleLayout::new::<S>(returns.layout::<S>()).size(),
             )),
             (Self::None, Carrier::Memory(layout)) => Some(ReturnArea::new(layout.size())),
             (Self::None, Carrier::Nothing | Carrier::Value) => None,
@@ -1000,9 +1001,9 @@ impl FailureValue {
 }
 
 impl Parameter {
-    fn from_declaration(
-        parameter: &Param<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    fn from_declaration<S: TypeScriptSurface>(
+        parameter: &Param<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let name = Name::new(parameter.name()).identifier()?;
         let mut rendered = match parameter.crossing().as_closure() {
@@ -1031,15 +1032,14 @@ impl Parameter {
         }
     }
 
-    fn closure(
+    fn closure<S: TypeScriptSurface>(
         name: Identifier,
-        closure: &Closure<Wasm32>,
-        context: &RenderContext<Wasm32>,
+        closure: &Closure<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
-        let ClosureRegistration::Incoming(registration) = closure.registration() else {
-            return Err(Function::unsupported("closure parameter"));
-        };
-        let adapter = ClosureAdapter::from_parts(closure.invoke(), registration, context)?
+        let imports =
+            S::closure(closure).ok_or_else(|| Function::unsupported("closure parameter"))?;
+        let adapter = ClosureAdapter::from_parts(closure.invoke(), &imports, context)?
             .ok_or_else(|| Function::unsupported("closure parameter"))?;
         let handle = Identifier::parse(format!("__boltffi_{name}_handle"))?;
         Ok(Self {
@@ -1062,10 +1062,10 @@ impl Parameter {
         })
     }
 
-    fn receiver(
+    fn receiver<S: TypeScriptSurface>(
         owner: ReceiverOwner,
         receive: Receive,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<(Self, Option<ReceiverMutation>)> {
         let name = Identifier::known("self");
         match owner {
@@ -1111,13 +1111,13 @@ impl Parameter {
         }
     }
 
-    fn encoded_receiver(
+    fn encoded_receiver<S: TypeScriptSurface>(
         name: Identifier,
         ty: TypeName,
         read: &boltffi_binding::ReadPlan,
         write: &boltffi_binding::WritePlan,
         receive: Receive,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<(Self, Option<ReceiverMutation>)> {
         let lending = match receive {
             Receive::ByMutRef => Lending::Writeback,
@@ -1136,11 +1136,11 @@ impl Parameter {
         Ok((parameter, mutation))
     }
 
-    fn direct(name: Identifier, primitive: Primitive) -> Result<Self> {
+    fn direct<S: TypeScriptSurface>(name: Identifier, primitive: Primitive) -> Result<Self> {
         Ok(Self {
             default: None,
             owned: None,
-            ty: Type::primitive(primitive)?,
+            ty: Type::primitive::<S>(primitive)?,
             arguments: vec![Expression::identifier(name.clone())],
             name,
             setup: Vec::new(),
@@ -1148,10 +1148,10 @@ impl Parameter {
         })
     }
 
-    fn direct_enum(
+    fn direct_enum<S: TypeScriptSurface>(
         name: Identifier,
         id: boltffi_binding::EnumId,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let ty = context
             .enumeration(id)
@@ -1168,11 +1168,11 @@ impl Parameter {
         })
     }
 
-    fn encoded(
+    fn encoded<S: TypeScriptSurface>(
         name: Identifier,
         ty: &TypeRef,
         codec: &boltffi_binding::WritePlan,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Self::encoded_type(
             name,
@@ -1183,12 +1183,12 @@ impl Parameter {
         )
     }
 
-    fn encoded_type(
+    fn encoded_type<S: TypeScriptSurface>(
         name: Identifier,
         ty: TypeName,
         codec: &boltffi_binding::WritePlan,
         lending: Lending,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let module = || Expression::identifier(Identifier::known("_module"));
         let value = Expression::identifier(name.clone());
@@ -1299,11 +1299,11 @@ impl Parameter {
         Identifier::parse(format!("__boltffi_{name}_lent"))
     }
 
-    fn direct_vector(
+    fn direct_vector<S: TypeScriptSurface>(
         name: Identifier,
         element: &DirectVectorElementType,
         receive: Receive,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let vector = DirectVector::new(element, receive, context)?;
         let allocation = Identifier::parse(format!("__boltffi_{name}_allocation"))?;
@@ -1338,7 +1338,7 @@ impl Parameter {
         Ok(Self {
             default: None,
             owned: None,
-            ty: vector.parameter_type()?,
+            ty: vector.parameter_type::<S>()?,
             setup: vec![
                 Statement::constant(allocation.clone(), vector.allocation(value.clone())),
                 Statement::constant(
@@ -1357,12 +1357,29 @@ impl Parameter {
         })
     }
 
-    fn scalar_option(name: Identifier, primitive: Primitive) -> Result<Self> {
+    fn scalar_option<S: TypeScriptSurface>(name: Identifier, primitive: Primitive) -> Result<Self> {
+        if S::OPTION == OptionCarrier::Tagged {
+            let option = TaggedOption::new::<S>(primitive)?;
+            let lent = Self::lent_name(&name)?;
+            let lent_value = Expression::identifier(lent.clone());
+            return Ok(Self {
+                default: None,
+                owned: None,
+                ty: option.ty(),
+                setup: vec![Statement::constant(
+                    lent,
+                    option.lend(Expression::identifier(name.clone())),
+                )],
+                arguments: vec![lent_value.clone()],
+                cleanup: vec![Statement::expression(Lending::release(lent_value))],
+                name,
+            });
+        }
         let option = ScalarOption::new(primitive)?;
         Ok(Self {
             default: None,
             owned: None,
-            ty: option.ty()?,
+            ty: option.ty::<S>()?,
             arguments: vec![option.argument(Expression::identifier(name.clone()))],
             name,
             setup: Vec::new(),
@@ -1370,11 +1387,11 @@ impl Parameter {
         })
     }
 
-    fn direct_record(
+    fn direct_record<S: TypeScriptSurface>(
         name: Identifier,
         id: boltffi_binding::RecordId,
         receive: Receive,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let record = context
             .record(id)
@@ -1449,12 +1466,12 @@ impl Parameter {
         })
     }
 
-    fn class_handle(
+    fn class_handle<S: TypeScriptSurface>(
         name: Identifier,
         id: ClassId,
         presence: HandlePresence,
         receive: Receive,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let class = context
             .class(id)
@@ -1505,11 +1522,11 @@ impl Parameter {
         })
     }
 
-    fn callback_handle(
+    fn callback_handle<S: TypeScriptSurface>(
         name: Identifier,
         id: CallbackId,
         presence: HandlePresence,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let callback = context
             .callback(id)
@@ -1548,14 +1565,18 @@ impl Return {
         Self { ty, conversion }
     }
 
-    fn carrier(&self) -> Carrier {
+    fn carrier<S: TypeScriptSurface>(&self) -> Carrier {
         match &self.conversion {
             ReturnConversion::Void => Carrier::Nothing,
             ReturnConversion::Record(record) => match record.scalar() {
                 Some(_) => Carrier::Value,
                 None => Carrier::Memory(record.layout()),
             },
-            ReturnConversion::Buffer(_) => Carrier::Memory(Layout::BUFFER),
+            ReturnConversion::Buffer(_) => Carrier::Memory(S::BUFFER),
+            ReturnConversion::TaggedOption { option, .. } => Carrier::Memory(option.layout()),
+            ReturnConversion::CallbackHandle { .. } if S::returns_callback_through_memory() => {
+                Carrier::Memory(S::CALLBACK_HANDLE)
+            }
             ReturnConversion::Scalar(_)
             | ReturnConversion::ScalarEnum(_)
             | ReturnConversion::ScalarOption { .. }
@@ -1565,44 +1586,39 @@ impl Return {
         }
     }
 
-    fn layout(&self) -> Layout {
+    fn layout<S: TypeScriptSurface>(&self) -> Layout {
         match &self.conversion {
             ReturnConversion::Void => Layout::UNIT,
             ReturnConversion::Scalar(scalar) | ReturnConversion::ScalarEnum(scalar) => {
-                Layout::primitive(scalar.primitive())
+                Layout::primitive::<S>(scalar.primitive())
             }
             ReturnConversion::ScalarOption { .. } | ReturnConversion::ScalarOptionEnum { .. } => {
-                Layout::primitive(Primitive::F64)
+                Layout::primitive::<S>(Primitive::F64)
             }
-            ReturnConversion::ClassHandle { .. } | ReturnConversion::CallbackHandle { .. } => {
-                Layout::HANDLE
-            }
+            ReturnConversion::TaggedOption { option, .. } => option.layout(),
+            ReturnConversion::ClassHandle { .. } => S::HANDLE,
+            ReturnConversion::CallbackHandle { .. } => S::CALLBACK_HANDLE,
             ReturnConversion::Record(record) => record.layout(),
-            ReturnConversion::Buffer(_) => Layout::BUFFER,
+            ReturnConversion::Buffer(_) => S::BUFFER,
         }
     }
 
-    fn render_async(
+    fn render_async<S: TypeScriptSurface>(
         &self,
         start: Expression,
-        protocol: &wasm32::AsyncProtocol,
+        protocol: &S::AsyncProtocol,
         failure: &Failure,
         options_name: &Identifier,
     ) -> Result<AsyncCall> {
-        let wasm32::AsyncProtocol::PollHandle {
-            handle,
-            poll_sync,
+        let FutureSymbols {
+            poll,
             complete,
             cancel,
             free,
             panic_message,
-        } = protocol
-        else {
-            return Err(Function::unsupported("unknown asynchronous protocol"));
-        };
-        if !matches!(handle, wasm32::HandleCarrier::U32) {
-            return Err(Function::unsupported("unknown asynchronous handle carrier"));
-        }
+        } = S::future(protocol)
+            .ok_or_else(|| Function::unsupported("unknown asynchronous protocol"))?;
+        let panic_symbol = Identifier::parse(panic_message.name().as_str())?;
         let future = Identifier::known("__boltffiFuture");
         let awaited = Identifier::known("__boltffiAwaitedFuture");
         let callback_handle = Identifier::known("__boltffiHandle");
@@ -1622,14 +1638,14 @@ impl Return {
         let panic_message = Expression::parameters_lambda(
             [returned.clone(), callback_handle.clone()],
             Expression::native_call(
-                Identifier::parse(panic_message.name().as_str())?,
+                panic_symbol.clone(),
                 [Expression::identifier(returned), callback_value.clone()]
                     .into_iter()
                     .collect::<ArgumentList>(),
             ),
         );
         let lifecycle = [
-            handled(poll_sync)?,
+            handled(poll)?,
             panic_message,
             handled(free)?,
             handled(cancel)?,
@@ -1673,8 +1689,9 @@ impl Return {
         )
         .await_value();
         let complete = Identifier::parse(complete.name().as_str())?;
-        let completion = self.render_async_completion(
+        let completion = self.render_async_completion::<S>(
             complete,
+            panic_symbol,
             Expression::identifier(awaited.clone()),
             failure,
         )?;
@@ -1694,41 +1711,55 @@ impl Return {
         })
     }
 
-    fn render_async_completion(
+    fn render_async_completion<S: TypeScriptSurface>(
         &self,
         complete: Identifier,
+        panic_message: Identifier,
         awaited: Expression,
         failure: &Failure,
     ) -> Result<Vec<Statement>> {
         let status = Identifier::known("__boltffiStatus");
-        let area = failure.return_area(self);
+        let area = failure.return_area::<S>(self);
         let complete_call = Expression::native_call(
             complete,
             area.iter()
                 .map(ReturnArea::pointer)
-                .chain([awaited, Expression::identifier(status.clone())])
+                .chain([awaited.clone(), Expression::identifier(status.clone())])
                 .collect::<ArgumentList>(),
         );
-        let complete_call = Expression::call(
-            Expression::identifier(Identifier::known("_module")),
-            Identifier::known("completeAsync"),
-            [Expression::parameter_lambda(status, complete_call)]
-                .into_iter()
-                .collect::<ArgumentList>(),
+        let returned = Identifier::known("__boltffiReturned");
+        let complete_call = S::complete_future(
+            Expression::parameter_lambda(status, complete_call),
+            Expression::parameter_lambda(
+                returned.clone(),
+                Expression::native_call(
+                    panic_message,
+                    [Expression::identifier(returned), awaited]
+                        .into_iter()
+                        .collect::<ArgumentList>(),
+                ),
+            ),
         );
-        let completion = failure.render(complete_call, area.as_ref(), self)?;
+        let completion = failure.render::<S>(complete_call, area.as_ref(), self)?;
         Ok(match area {
             Some(area) => area.around(completion),
             None => completion,
         })
     }
 
-    fn render(&self, call: Expression, area: Option<&ReturnArea>) -> Result<Vec<Statement>> {
-        match (self.carrier(), area) {
+    fn render<S: TypeScriptSurface>(
+        &self,
+        call: Expression,
+        area: Option<&ReturnArea>,
+    ) -> Result<Vec<Statement>> {
+        match (self.carrier::<S>(), area) {
             (Carrier::Nothing, _) => Ok(vec![Statement::expression(call)]),
-            (Carrier::Value, _) => self.lift(call),
+            (Carrier::Value, _) => self.lift(match self.conversion {
+                ReturnConversion::ClassHandle { .. } => S::lift_handle(call),
+                _ => call,
+            }),
             (Carrier::Memory(_), Some(area)) => Ok(std::iter::once(Statement::expression(call))
-                .chain(self.read(area.pointer())?)
+                .chain(self.read::<S>(area.pointer())?)
                 .collect()),
             (Carrier::Memory(_), None) => {
                 Err(Function::unsupported("struct return without return area"))
@@ -1779,13 +1810,13 @@ impl Return {
             ReturnConversion::Record(record) => {
                 vec![Statement::return_value(record.lift(value)?)]
             }
-            ReturnConversion::Buffer(_) => {
-                return Err(Function::unsupported("buffer returned as a value"));
+            ReturnConversion::TaggedOption { .. } | ReturnConversion::Buffer(_) => {
+                return Err(Function::unsupported("struct returned as a value"));
             }
         })
     }
 
-    fn read(&self, at: Expression) -> Result<Vec<Statement>> {
+    fn read<S: TypeScriptSurface>(&self, at: Expression) -> Result<Vec<Statement>> {
         let carried = |method: Identifier| {
             Expression::call(
                 Expression::call(
@@ -1805,9 +1836,15 @@ impl Return {
             ReturnConversion::ScalarOption { .. } | ReturnConversion::ScalarOptionEnum { .. } => {
                 self.lift(carried(Identifier::known("readF64")))
             }
-            ReturnConversion::ClassHandle { .. } | ReturnConversion::CallbackHandle { .. } => {
-                self.lift(carried(Identifier::known("readU32")))
+            ReturnConversion::TaggedOption { option, enum_type } => {
+                let value = option.read(at);
+                Ok(vec![Statement::return_value(match enum_type {
+                    Some(ty) => Expression::type_assertion(value, ty.clone().nullable()),
+                    None => value,
+                })])
             }
+            ReturnConversion::ClassHandle { .. } => self.lift(S::read_handle(at)),
+            ReturnConversion::CallbackHandle { .. } => self.lift(S::take_callback_handle(at)),
             ReturnConversion::Record(record) => Ok(vec![Statement::return_value(record.read(at))]),
             ReturnConversion::Buffer(buffer) => Ok(vec![Statement::return_value(buffer.take(at))]),
         }
@@ -1872,11 +1909,11 @@ impl ReturnedBuffer {
 }
 
 impl Parameter {
-    fn crossing(
+    fn crossing<S: TypeScriptSurface>(
         name: Identifier,
-        crossing: &Crossing<Wasm32>,
+        crossing: &Crossing<S>,
         receive: Receive,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         match crossing {
             Crossing::Direct(DirectValueType::Primitive(_) | DirectValueType::Enum(_))
@@ -1885,7 +1922,7 @@ impl Parameter {
                 Err(Function::unsupported("mutable direct parameter"))
             }
             Crossing::Direct(ty) => match ty {
-                DirectValueType::Primitive(primitive) => Self::direct(name, *primitive),
+                DirectValueType::Primitive(primitive) => Self::direct::<S>(name, *primitive),
                 DirectValueType::Enum(id) => Self::direct_enum(name, *id, context),
                 DirectValueType::Record(id) => Self::direct_record(name, *id, receive, context),
             },
@@ -1893,17 +1930,15 @@ impl Parameter {
                 if matches!(receive, Receive::ByMutRef) {
                     return Err(Function::unsupported("mutable encoded parameter"));
                 }
-                match encoded.shape() {
-                    wasm32::BufferShape::Span => {
-                        Self::encoded(name, encoded.ty(), encoded.write(), context)
-                    }
-                    wasm32::BufferShape::Writeback => {
-                        Err(Function::unsupported("mutable encoded parameter"))
-                    }
-                    wasm32::BufferShape::Buffer => Err(Function::unsupported(
+                match S::placement(encoded.shape()) {
+                    Placement::Span => Self::encoded(name, encoded.ty(), encoded.write(), context),
+                    Placement::Writeback => Err(Function::unsupported("mutable encoded parameter")),
+                    Placement::Buffer => Err(Function::unsupported(
                         "returned buffer as an encoded parameter",
                     )),
-                    _ => Err(Function::unsupported("unknown encoded parameter shape")),
+                    Placement::SpanMut => {
+                        Err(Function::unsupported("unknown encoded parameter shape"))
+                    }
                 }
             }
             Crossing::Handle {
@@ -1911,7 +1946,7 @@ impl Parameter {
                 carrier,
                 presence,
             } => {
-                if !matches!(carrier, wasm32::HandleCarrier::U32) {
+                if !S::carries(*carrier, target) {
                     return Err(Function::unsupported("unknown handle carrier"));
                 }
                 match target {
@@ -1924,7 +1959,7 @@ impl Parameter {
                     _ => Err(Function::unsupported("handle parameter")),
                 }
             }
-            Crossing::ScalarOption { primitive, .. } => Self::scalar_option(name, *primitive),
+            Crossing::ScalarOption { primitive, .. } => Self::scalar_option::<S>(name, *primitive),
             Crossing::DirectVec { element, .. } => {
                 Self::direct_vector(name, element, receive, context)
             }
@@ -1941,9 +1976,9 @@ impl Parameter {
 }
 
 impl Return {
-    fn from_crossing(
-        crossing: Option<&Crossing<Wasm32>>,
-        context: &RenderContext<Wasm32>,
+    fn from_crossing<S: TypeScriptSurface>(
+        crossing: Option<&Crossing<S>>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let Some(crossing) = crossing else {
             return Ok(Self::new(TypeName::void(), ReturnConversion::Void));
@@ -1978,10 +2013,13 @@ impl Return {
         }
     }
 
-    fn direct(ty: &DirectValueType, context: &RenderContext<Wasm32>) -> Result<Self> {
+    fn direct<S: TypeScriptSurface>(
+        ty: &DirectValueType,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
         match ty {
             DirectValueType::Primitive(primitive) => {
-                let scalar = Scalar::new(*primitive)?;
+                let scalar = Scalar::new::<S>(*primitive)?;
                 Ok(Self::new(scalar.ty(), ReturnConversion::Scalar(scalar)))
             }
             DirectValueType::Enum(id) => {
@@ -1993,7 +2031,7 @@ impl Return {
                 };
                 Ok(Self::new(
                     Name::new(enumeration.name()).type_name(),
-                    ReturnConversion::ScalarEnum(Scalar::new(enumeration.repr().primitive())?),
+                    ReturnConversion::ScalarEnum(Scalar::new::<S>(enumeration.repr().primitive())?),
                 ))
             }
             DirectValueType::Record(id) => {
@@ -2006,11 +2044,11 @@ impl Return {
         }
     }
 
-    fn encoded(
-        encoded: &boltffi_binding::Encoded<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    fn encoded<S: TypeScriptSurface>(
+        encoded: &boltffi_binding::Encoded<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
-        if !matches!(encoded.shape(), wasm32::BufferShape::Buffer) {
+        if S::placement(encoded.shape()) != Placement::Buffer {
             return Err(Function::unsupported("encoded return placement"));
         }
         let reader = Identifier::known("__boltffiReader");
@@ -2023,7 +2061,7 @@ impl Return {
             Some(ReadKind::Bytes) => ReturnedBuffer::WireBytes,
             Some(ReadKind::RawBytes) => ReturnedBuffer::RawBytes,
             Some(ReadKind::OptionalPrimitive(primitive)) => ReturnedBuffer::Optional {
-                take: Scalar::new(primitive)?.take_optional_method(),
+                take: Scalar::new::<S>(primitive)?.take_optional_method(),
             },
             Some(ReadKind::Primitive(_) | ReadKind::CustomPrimitive(_)) | None => {
                 ReturnedBuffer::Encoded {
@@ -2041,13 +2079,13 @@ impl Return {
         ))
     }
 
-    fn from_handle(
+    fn from_handle<S: TypeScriptSurface>(
         target: &HandleTarget,
-        carrier: wasm32::HandleCarrier,
+        carrier: S::HandleCarrier,
         presence: HandlePresence,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
-        if !matches!(carrier, wasm32::HandleCarrier::U32) {
+        if !S::carries(carrier, target) {
             return Err(Function::unsupported("handle return placement"));
         }
         let nullable = match presence {
@@ -2088,24 +2126,37 @@ impl Return {
         Ok(Self::new(ty, conversion))
     }
 
-    fn scalar_option(
+    fn scalar_option<S: TypeScriptSurface>(
         primitive: Primitive,
         enumeration: Option<EnumId>,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
+        let enum_name = |id: EnumId| {
+            context
+                .enumeration(id)
+                .map(|enumeration| TypeName::named(Name::new(enumeration.name()).type_name()))
+                .ok_or_else(|| Function::unsupported("scalar option enum without declaration"))
+        };
+        if S::OPTION == OptionCarrier::Tagged {
+            let option = TaggedOption::new::<S>(primitive)?;
+            let enum_type = enumeration.map(enum_name).transpose()?;
+            return Ok(Self::new(
+                enum_type
+                    .clone()
+                    .map_or_else(|| option.ty(), TypeName::nullable),
+                ReturnConversion::TaggedOption { option, enum_type },
+            ));
+        }
         let option = ScalarOption::new(primitive)?;
         let Some(id) = enumeration else {
             return Ok(Self::new(
-                option.ty()?,
+                option.ty::<S>()?,
                 ReturnConversion::ScalarOption {
                     unpack: option.return_unpack_method(),
                 },
             ));
         };
-        let enum_type = context
-            .enumeration(id)
-            .map(|enumeration| TypeName::named(Name::new(enumeration.name()).type_name()))
-            .ok_or_else(|| Function::unsupported("scalar option enum without declaration"))?;
+        let enum_type = enum_name(id)?;
         Ok(Self::new(
             enum_type.clone().nullable(),
             ReturnConversion::ScalarOptionEnum {

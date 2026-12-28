@@ -1,11 +1,12 @@
 use askama::Template as AskamaTemplate;
 use boltffi_binding::{
     CStyleEnumDecl, ConstantOwner, DataEnumDecl, DataVariantDecl, DataVariantPayload,
-    EncodedFieldDecl, EnumDecl, IntegerRepr, Wasm32,
+    EncodedFieldDecl, EnumDecl, IntegerRepr,
 };
 
 use crate::core::{Diagnostic, Emitted, RenderContext, Result};
 
+use super::super::surface::TypeScriptSurface;
 use super::super::{
     codec::{Reader, Sizer, Writer},
     name_style::Name,
@@ -74,9 +75,9 @@ struct DataRead {
 }
 
 impl Enumeration {
-    pub fn from_declaration(
-        declaration: &EnumDecl<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    pub fn from_declaration<S: TypeScriptSurface>(
+        declaration: &EnumDecl<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         match declaration {
             EnumDecl::CStyle(enumeration) => CStyle::new(enumeration, context).map(Self::CStyle),
@@ -93,9 +94,12 @@ impl Enumeration {
 }
 
 impl CStyle {
-    fn new(enumeration: &CStyleEnumDecl<Wasm32>, context: &RenderContext<Wasm32>) -> Result<Self> {
+    fn new<S: TypeScriptSurface>(
+        enumeration: &CStyleEnumDecl<S>,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
         let primitive = enumeration.repr().primitive();
-        let scalar = Scalar::new(primitive)?;
+        let scalar = Scalar::new::<S>(primitive)?;
         let bigint = matches!(enumeration.repr(), IntegerRepr::I64 | IntegerRepr::U64);
         let (methods, diagnostics) = Function::c_style_enum_methods(
             enumeration.id(),
@@ -119,7 +123,7 @@ impl CStyle {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?,
-            size: primitive.byte_size::<Wasm32>().get(),
+            size: primitive.byte_size::<S>().get(),
             write: scalar.write_method(),
             read: scalar.read_method(),
             methods,
@@ -136,7 +140,10 @@ impl CStyle {
 }
 
 impl Data {
-    fn new(enumeration: &DataEnumDecl<Wasm32>, context: &RenderContext<Wasm32>) -> Result<Self> {
+    fn new<S: TypeScriptSurface>(
+        enumeration: &DataEnumDecl<S>,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
         let (methods, diagnostics) = Function::data_enum_methods(
             enumeration.id(),
             enumeration.initializers(),
@@ -165,7 +172,10 @@ impl Data {
 }
 
 impl DataVariant {
-    fn new(variant: &DataVariantDecl, context: &RenderContext<Wasm32>) -> Result<Self> {
+    fn new<S: TypeScriptSurface>(
+        variant: &DataVariantDecl,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
         let fields = match variant.payload() {
             DataVariantPayload::Unit => &[][..],
             DataVariantPayload::Tuple(fields) | DataVariantPayload::Struct(fields) => fields,
@@ -213,7 +223,10 @@ impl DataVariant {
 }
 
 impl DataField {
-    fn new(field: &EncodedFieldDecl, context: &RenderContext<Wasm32>) -> Result<Self> {
+    fn new<S: TypeScriptSurface>(
+        field: &EncodedFieldDecl,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
         Ok(Self {
             key: PropertyKey::from_variant_field(field.key())?,
             ty: Type::from_ref(field.ty(), context)?,
@@ -222,10 +235,10 @@ impl DataField {
 }
 
 impl DataRead {
-    fn new(
+    fn new<S: TypeScriptSurface>(
         field: &EncodedFieldDecl,
         reader: &Identifier,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Ok(Self {
             key: PropertyKey::from_variant_field(field.key())?,

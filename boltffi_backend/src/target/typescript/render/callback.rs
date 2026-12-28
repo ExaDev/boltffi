@@ -1,8 +1,9 @@
 use askama::Template as AskamaTemplate;
-use boltffi_binding::{CallbackDecl, Crossing, DirectValueType, Wasm32, wasm32};
+use boltffi_binding::{CallbackDecl, Crossing, DirectValueType};
 
 use crate::core::{Emitted, Error, RenderContext, Result};
 
+use super::super::surface::{CallbackMethodImport, Completion, Placement, TypeScriptSurface};
 use super::super::{
     codec::{Sizer, Writer},
     name_style::Name,
@@ -23,11 +24,12 @@ pub struct Callback {
     registry: Identifier,
     register: Identifier,
     unregister: Identifier,
-    create_handle: Identifier,
+    create_handle: Option<Identifier>,
     free_import: StringLiteral,
     clone_import: StringLiteral,
     methods: Vec<Method>,
     async_methods: Vec<AsyncMethod>,
+    foreign_async_methods: Vec<ForeignAsyncMethod>,
     local: Option<Local>,
 }
 
@@ -52,6 +54,16 @@ struct AsyncMethod {
     fallible: Option<AsyncFallible>,
 }
 
+/// An asynchronous method that completes through a function pointer Rust passed.
+struct ForeignAsyncMethod {
+    name: InterfaceMemberName,
+    import: StringLiteral,
+    complete: Identifier,
+    parameters: Vec<Parameter>,
+    invocation: Expression,
+    returns: ForeignReturn,
+}
+
 struct AsyncFallible {
     error_setup: Vec<Statement>,
 }
@@ -65,39 +77,45 @@ struct Local {
 }
 
 impl Callback {
-    pub fn from_declaration(
-        declaration: &CallbackDecl<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    pub fn from_declaration<S: TypeScriptSurface>(
+        declaration: &CallbackDecl<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let name = Name::new(declaration.name());
         let ty = name.type_name();
+        let imports = S::callback(declaration);
+        let (methods, async_methods, foreign_async_methods) = imports.methods.iter().try_fold(
+            (Vec::new(), Vec::new(), Vec::new()),
+            |(mut methods, mut requests, mut functions), method| {
+                match &method.completion {
+                    Completion::None => methods.push(Method::from_import(method, context)?),
+                    Completion::Request(complete) => {
+                        requests.push(AsyncMethod::from_import(method, complete, context)?);
+                    }
+                    Completion::Function(complete) => {
+                        functions.push(ForeignAsyncMethod::from_import(method, complete, context)?);
+                    }
+                }
+                Ok::<_, Error>((methods, requests, functions))
+            },
+        )?;
         Ok(Self {
             registry_name: StringLiteral::new(&ty.to_string()),
             registry: Identifier::parse(format!("_{}Registry", name.identifier()?))?,
             register: Identifier::parse(format!("register{ty}"))?,
             unregister: Identifier::parse(format!("unregister{ty}"))?,
-            create_handle: Identifier::parse(
-                declaration.protocol().create_handle().name().as_str(),
-            )?,
-            free_import: StringLiteral::new(declaration.protocol().free().name().as_str()),
-            clone_import: StringLiteral::new(declaration.protocol().clone_import().name().as_str()),
-            methods: declaration
-                .protocol()
-                .methods()
-                .iter()
-                .filter(|method| !method.callable().is_async())
-                .map(|method| Method::from_declaration(method, context))
-                .collect::<Result<Vec<_>>>()?,
-            async_methods: declaration
-                .protocol()
-                .methods()
-                .iter()
-                .filter(|method| method.callable().is_async())
-                .map(|method| AsyncMethod::from_declaration(method, context))
-                .collect::<Result<Vec<_>>>()?,
+            create_handle: imports
+                .create_handle
+                .map(|symbol| Identifier::parse(symbol.name().as_str()))
+                .transpose()?,
+            free_import: StringLiteral::new(&imports.free),
+            clone_import: StringLiteral::new(&imports.clone),
+            methods,
+            async_methods,
+            foreign_async_methods,
             local: declaration
                 .local_protocol()
-                .map(|protocol| Local::from_protocol(protocol, &ty, context))
+                .map(|protocol| Local::from_protocol(declaration, protocol, &ty, context))
                 .transpose()?,
             name: ty,
         })
@@ -109,31 +127,29 @@ impl Callback {
 }
 
 impl Local {
-    fn from_protocol(
-        protocol: &boltffi_binding::CallbackLocalProtocol<Wasm32>,
+    fn from_protocol<S: TypeScriptSurface>(
+        declaration: &CallbackDecl<S>,
+        protocol: &boltffi_binding::CallbackLocalProtocol<S>,
         name: &TypeName,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
-        let target = |function: &boltffi_binding::CallbackLocalFunction| {
-            function
-                .segments()
-                .last()
-                .map(|segment| Identifier::parse(segment.as_str()))
-                .transpose()?
-                .ok_or(Error::UnsupportedTarget {
-                    target: "typescript",
-                    shape: "callback local target",
-                })
+        let unnamed = || Error::UnsupportedTarget {
+            target: "typescript",
+            shape: "callback local target",
         };
         Ok(Self {
             proxy: TypeName::named(format!("{name}Proxy")),
             wrap: Identifier::parse(format!("wrap{name}"))?,
             finalizer: Identifier::parse(format!("_{name}Finalizer"))?,
-            free: target(protocol.free())?,
+            free: Identifier::parse(S::local_free(declaration).ok_or_else(unnamed)?)?,
             methods: protocol
                 .methods()
                 .iter()
-                .map(|method| Function::callback_method(method, context))
+                .enumerate()
+                .map(|(index, method)| {
+                    let symbol = S::local_method(declaration, index).ok_or_else(unnamed)?;
+                    Function::callback_method(method, &symbol, context)
+                })
                 .collect::<Result<Vec<_>>>()?,
         })
     }
@@ -144,20 +160,14 @@ impl Method {
         self.method_lookup.is_some()
     }
 
-    fn from_declaration(
-        method: &boltffi_binding::MethodDecl<Wasm32, boltffi_binding::ImportSymbol>,
-        context: &RenderContext<Wasm32>,
+    fn from_import<S: TypeScriptSurface>(
+        method: &CallbackMethodImport<'_, S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
-        if method.callable().is_async() {
-            return Err(Self::unsupported("callback method execution"));
-        }
-        let returns = ForeignReturn::new(
-            method.callable().returns(),
-            method.callable().error(),
-            context,
-        )?;
+        let returns =
+            ForeignReturn::new(method.callable.returns(), method.callable.error(), context)?;
         let mut parameters = method
-            .callable()
+            .callable
             .params()
             .iter()
             .map(|parameter| Parameter::from_declaration(parameter, context))
@@ -181,7 +191,7 @@ impl Method {
                 })?;
         }
         let callback = Expression::identifier(Identifier::known("callback"));
-        let member = Name::new(method.name()).member()?;
+        let member = Name::new(method.name).member()?;
         let arguments = parameters
             .iter()
             .map(|parameter| parameter.argument.clone());
@@ -199,8 +209,8 @@ impl Method {
         };
         Ok(Self {
             method_lookup,
-            name: InterfaceMemberName::new(Name::new(method.name()).member()?),
-            import: StringLiteral::new(method.target().name().as_str()),
+            name: InterfaceMemberName::new(Name::new(method.name).member()?),
+            import: StringLiteral::new(&method.import),
             parameters,
             invocation,
             returns,
@@ -215,43 +225,72 @@ impl Method {
     }
 }
 
-impl AsyncMethod {
-    fn from_declaration(
-        method: &boltffi_binding::MethodDecl<Wasm32, boltffi_binding::ImportSymbol>,
-        context: &RenderContext<Wasm32>,
+impl ForeignAsyncMethod {
+    fn from_import<S: TypeScriptSurface>(
+        method: &CallbackMethodImport<'_, S>,
+        complete: &str,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
-        let Some(wasm32::AsyncProtocol::CallbackCompletion { complete }) =
-            method.callable().execution()
-        else {
-            return Err(Method::unsupported("callback async protocol"));
-        };
         let parameters = method
-            .callable()
+            .callable
+            .params()
+            .iter()
+            .map(|parameter| Parameter::from_declaration(parameter, context))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            name: InterfaceMemberName::new(Name::new(method.name).member()?),
+            import: StringLiteral::new(&method.import),
+            complete: Identifier::parse(complete)?,
+            invocation: Expression::call_member(
+                Expression::identifier(Identifier::known("callback")),
+                &Name::new(method.name).member()?,
+                parameters
+                    .iter()
+                    .map(|parameter| parameter.argument.clone())
+                    .collect::<ArgumentList>(),
+            ),
+            parameters,
+            returns: ForeignReturn::through_memory(
+                method.callable.returns(),
+                method.callable.error(),
+                context,
+            )?,
+        })
+    }
+}
+
+impl AsyncMethod {
+    fn from_import<S: TypeScriptSurface>(
+        method: &CallbackMethodImport<'_, S>,
+        complete: &str,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
+        let parameters = method
+            .callable
             .params()
             .iter()
             .map(|parameter| Parameter::from_declaration(parameter, context))
             .collect::<Result<Vec<_>>>()?;
         let invocation = Expression::call_member(
             Expression::identifier(Identifier::known("callback")),
-            &Name::new(method.name()).member()?,
+            &Name::new(method.name).member()?,
             parameters
                 .iter()
                 .map(|parameter| parameter.argument.clone())
                 .collect::<ArgumentList>(),
         );
-        let (public_return, success_setup, returns_void, fallible) = match method.callable().error()
-        {
+        let (public_return, success_setup, returns_void, fallible) = match method.callable.error() {
             None => {
                 let (public_return, success_setup, returns_void) = Self::completion_return(
-                    method.callable().returns(),
+                    method.callable.returns(),
                     Expression::identifier(Identifier::known("result")),
                     context,
                 )?;
                 (public_return, success_setup, returns_void, None)
             }
-            Some(error) if error.shape() == wasm32::BufferShape::Buffer => {
+            Some(error) if S::placement(error.shape()) == Placement::Buffer => {
                 let (success, success_setup, returns_void) = Self::completion_return(
-                    method.callable().returns(),
+                    method.callable.returns(),
                     Expression::identifier(Identifier::known("success")),
                     context,
                 )?;
@@ -278,9 +317,9 @@ impl AsyncMethod {
             Some(_) => return Err(Method::unsupported("callback async error")),
         };
         Ok(Self {
-            name: InterfaceMemberName::new(Name::new(method.name()).member()?),
-            import: StringLiteral::new(method.target().name().as_str()),
-            complete: Identifier::parse(complete.name().as_str())?,
+            name: InterfaceMemberName::new(Name::new(method.name).member()?),
+            import: StringLiteral::new(&method.import),
+            complete: Identifier::parse(complete)?,
             parameters,
             public_return,
             invocation,
@@ -290,15 +329,15 @@ impl AsyncMethod {
         })
     }
 
-    fn completion_return(
-        plan: Option<&Crossing<Wasm32>>,
+    fn completion_return<S: TypeScriptSurface>(
+        plan: Option<&Crossing<S>>,
         value: Expression,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<(TypeName, Vec<Statement>, bool)> {
         match plan {
             None => Ok((TypeName::void(), Vec::new(), true)),
             Some(Crossing::Direct(DirectValueType::Primitive(primitive))) => {
-                let scalar = Scalar::new(*primitive)?;
+                let scalar = Scalar::new::<S>(*primitive)?;
                 let writer = Identifier::known("resultWriter");
                 Ok((
                     scalar.ty(),
@@ -308,7 +347,7 @@ impl AsyncMethod {
                             Expression::call(
                                 Expression::identifier(Identifier::known("_module")),
                                 Identifier::known("allocWriter"),
-                                [Expression::integer(primitive.byte_size::<Wasm32>().get())]
+                                [Expression::integer(primitive.byte_size::<S>().get())]
                                     .into_iter()
                                     .collect::<ArgumentList>(),
                             ),
@@ -322,7 +361,9 @@ impl AsyncMethod {
                     false,
                 ))
             }
-            Some(Crossing::Encoded(encoded)) if encoded.shape() == wasm32::BufferShape::Buffer => {
+            Some(Crossing::Encoded(encoded))
+                if S::placement(encoded.shape()) == Placement::Buffer =>
+            {
                 Ok((
                     super::Type::from_ref(encoded.ty(), context)?,
                     Self::encoding(encoded.write(), value, context)?,
@@ -341,10 +382,10 @@ impl AsyncMethod {
         }
     }
 
-    fn encoding(
+    fn encoding<S: TypeScriptSurface>(
         codec: &boltffi_binding::WritePlan,
         value: Expression,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Vec<Statement>> {
         let size = codec.size_with(&mut Sizer::new(value.clone(), context))?;
         let writer = Identifier::known("resultWriter");
@@ -366,10 +407,10 @@ impl AsyncMethod {
         .collect())
     }
 
-    fn record_encoding(
+    fn record_encoding<S: TypeScriptSurface>(
         id: boltffi_binding::RecordId,
         value: Expression,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Vec<Statement>> {
         let record = context
             .record(id)

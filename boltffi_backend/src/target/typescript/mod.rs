@@ -1,8 +1,9 @@
 mod codec;
 pub(crate) mod name_style;
 mod primitive;
-mod render;
-mod syntax;
+pub(in crate::target) mod render;
+pub(in crate::target) mod surface;
+pub(in crate::target) mod syntax;
 
 use boltffi_binding::{
     Bindings, CallbackDecl, ClassDecl, ConstantDecl, CustomTypeDecl, EnumDecl, FunctionDecl,

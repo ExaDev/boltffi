@@ -1,7 +1,8 @@
-use boltffi_binding::{DirectVectorElementType, Primitive, Receive, RecordDecl, Wasm32};
+use boltffi_binding::{DirectVectorElementType, Primitive, Receive, RecordDecl};
 
 use crate::core::{Error, RenderContext, Result};
 
+use super::super::surface::TypeScriptSurface;
 use super::super::{
     name_style::Name,
     syntax::{Expression, Identifier, StringLiteral, TypeName},
@@ -37,19 +38,23 @@ enum PrimitiveVector {
     U32,
     I64,
     U64,
+    /// Eight bytes on a 64-bit surface, but a `number` like every other pointer-width integer.
+    ISize,
+    /// As `ISize`, unsigned.
+    USize,
     F32,
     F64,
 }
 
 impl DirectVector {
-    pub fn new(
+    pub fn new<S: TypeScriptSurface>(
         element: &DirectVectorElementType,
         receive: Receive,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         match element {
             DirectVectorElementType::Primitive(primitive) => Ok(Self {
-                kind: VectorKind::Primitive(PrimitiveVector::new(primitive.primitive())?),
+                kind: VectorKind::Primitive(PrimitiveVector::new::<S>(primitive.primitive())?),
                 receive: Some(receive),
             }),
             DirectVectorElementType::Record(id) => Ok(Self {
@@ -59,13 +64,13 @@ impl DirectVector {
         }
     }
 
-    pub fn outgoing(
+    pub fn outgoing<S: TypeScriptSurface>(
         element: &DirectVectorElementType,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         match element {
             DirectVectorElementType::Primitive(primitive) => Ok(Self {
-                kind: VectorKind::Primitive(PrimitiveVector::new(primitive.primitive())?),
+                kind: VectorKind::Primitive(PrimitiveVector::new::<S>(primitive.primitive())?),
                 receive: None,
             }),
             DirectVectorElementType::Record(id) => Ok(Self {
@@ -75,16 +80,18 @@ impl DirectVector {
         }
     }
 
-    pub fn parameter_type(&self) -> Result<TypeName> {
+    pub fn parameter_type<S: TypeScriptSurface>(&self) -> Result<TypeName> {
         match (&self.kind, self.receive) {
             (VectorKind::Primitive(kind), Some(Receive::ByValue | Receive::ByRef))
                 if matches!(kind, PrimitiveVector::Bool) =>
             {
-                Ok(TypeName::readonly_array(Type::primitive(kind.primitive())?))
+                Ok(TypeName::readonly_array(Type::primitive::<S>(
+                    kind.primitive(),
+                )?))
             }
             (VectorKind::Primitive(kind), Some(Receive::ByValue | Receive::ByRef)) => {
                 Ok(TypeName::union(
-                    TypeName::readonly_array(Type::primitive(kind.primitive())?),
+                    TypeName::readonly_array(Type::primitive::<S>(kind.primitive())?),
                     kind.typed_array(),
                 ))
             }
@@ -192,7 +199,10 @@ impl DirectVector {
 }
 
 impl RecordVector {
-    fn new(id: boltffi_binding::RecordId, context: &RenderContext<Wasm32>) -> Result<Self> {
+    fn new<S: TypeScriptSurface>(
+        id: boltffi_binding::RecordId,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
         let Some(record) = context.record(id) else {
             return DirectVector::unsupported("direct vector record without declaration");
         };
@@ -281,8 +291,10 @@ impl RecordVector {
 }
 
 impl PrimitiveVector {
-    fn new(primitive: Primitive) -> Result<Self> {
+    fn new<S: TypeScriptSurface>(primitive: Primitive) -> Result<Self> {
         Ok(match primitive {
+            Primitive::ISize if S::POINTER_SIZE.get() == 8 => Self::ISize,
+            Primitive::USize if S::POINTER_SIZE.get() == 8 => Self::USize,
             Primitive::Bool => Self::Bool,
             Primitive::I8 => Self::I8,
             Primitive::I16 => Self::I16,
@@ -308,6 +320,8 @@ impl PrimitiveVector {
             Self::U32 => Primitive::U32,
             Self::I64 => Primitive::I64,
             Self::U64 => Primitive::U64,
+            Self::ISize => Primitive::ISize,
+            Self::USize => Primitive::USize,
             Self::F32 => Primitive::F32,
             Self::F64 => Primitive::F64,
         }
@@ -315,6 +329,7 @@ impl PrimitiveVector {
 
     fn typed_array(self) -> TypeName {
         TypeName::named(match self {
+            Self::ISize | Self::USize => return TypeName::array(TypeName::number()),
             Self::Bool => "Uint8Array",
             Self::U8 => "Uint8Array",
             Self::I8 => "Int8Array",
@@ -340,6 +355,8 @@ impl PrimitiveVector {
             Self::U32 => "allocU32Array",
             Self::I64 => "allocI64Array",
             Self::U64 => "allocU64Array",
+            Self::ISize => "allocISizeArray",
+            Self::USize => "allocUSizeArray",
             Self::F32 => "allocF32Array",
             Self::F64 => "allocF64Array",
         }
@@ -356,6 +373,8 @@ impl PrimitiveVector {
             Self::U32 => "takeU32Array",
             Self::I64 => "takeI64Array",
             Self::U64 => "takeU64Array",
+            Self::ISize => "takeISizeArray",
+            Self::USize => "takeUSizeArray",
             Self::F32 => "takeF32Array",
             Self::F64 => "takeF64Array",
         }
@@ -372,6 +391,8 @@ impl PrimitiveVector {
             Self::U32 => "borrowU32Array",
             Self::I64 => "borrowI64Array",
             Self::U64 => "borrowU64Array",
+            Self::ISize => "borrowISizeArray",
+            Self::USize => "borrowUSizeArray",
             Self::F32 => "borrowF32Array",
             Self::F64 => "borrowF64Array",
         }
@@ -388,6 +409,8 @@ impl PrimitiveVector {
             Self::U32 => "u32",
             Self::I64 => "i64",
             Self::U64 => "u64",
+            Self::ISize => "isize",
+            Self::USize => "usize",
             Self::F32 => "f32",
             Self::F64 => "f64",
         }

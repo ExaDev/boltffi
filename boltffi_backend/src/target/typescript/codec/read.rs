@@ -1,10 +1,10 @@
 use boltffi_binding::{
-    BuiltinType, CallbackId, ClassId, CodecRead, CustomTypeId, EnumId, MapKind, Primitive,
-    RecordId, Wasm32,
+    BuiltinType, CallbackId, ClassId, CodecRead, CustomTypeId, EnumId, MapKind, Primitive, RecordId,
 };
 
 use crate::core::{Error, RenderContext, Result};
 
+use super::super::surface::TypeScriptSurface;
 use super::super::{
     name_style::Name,
     primitive::Scalar,
@@ -29,13 +29,13 @@ pub struct ReadExpression {
     kind: Option<ReadKind>,
 }
 
-pub struct Reader<'context> {
+pub struct Reader<'context, S: TypeScriptSurface> {
     reader: Identifier,
-    context: &'context RenderContext<'context, Wasm32>,
+    context: &'context RenderContext<'context, S>,
 }
 
-impl<'context> Reader<'context> {
-    pub fn new(reader: Identifier, context: &'context RenderContext<'context, Wasm32>) -> Self {
+impl<'context, S: TypeScriptSurface> Reader<'context, S> {
+    pub fn new(reader: Identifier, context: &'context RenderContext<'context, S>) -> Self {
         Self { reader, context }
     }
 
@@ -162,7 +162,7 @@ impl ReadExpression {
     }
 }
 
-impl CodecRead for Reader<'_> {
+impl<S: TypeScriptSurface> CodecRead for Reader<'_, S> {
     type Expr = Result<ReadExpression>;
 
     fn primitive(&mut self, primitive: Primitive) -> Self::Expr {
@@ -170,7 +170,7 @@ impl CodecRead for Reader<'_> {
             primitive,
             Expression::call(
                 Expression::identifier(self.reader.clone()),
-                Scalar::new(primitive)?.read_method(),
+                Scalar::new::<S>(primitive)?.read_method(),
                 ArgumentList::default(),
             ),
         ))
@@ -292,7 +292,7 @@ impl CodecRead for Reader<'_> {
         let expression = match element.kind() {
             Some(ReadKind::Primitive(primitive)) => Expression::call(
                 Expression::identifier(self.reader.clone()),
-                Scalar::new(primitive)?.read_array_method(),
+                Scalar::new::<S>(primitive)?.read_array_method(),
                 ArgumentList::default(),
             ),
             Some(ReadKind::CustomPrimitive(primitive)) => Expression::static_call(
@@ -300,7 +300,7 @@ impl CodecRead for Reader<'_> {
                 Identifier::known("from"),
                 [Expression::call(
                     Expression::identifier(self.reader.clone()),
-                    Scalar::new(primitive)?.read_array_method(),
+                    Scalar::new::<S>(primitive)?.read_array_method(),
                     ArgumentList::default(),
                 )]
                 .into_iter()

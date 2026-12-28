@@ -1,14 +1,15 @@
-use boltffi_binding::{DirectRecordDecl, Primitive, RecordDecl, RecordId, Wasm32};
+use boltffi_binding::{DirectRecordDecl, Primitive, RecordDecl, RecordId};
 
 use crate::core::{Error, RenderContext, Result};
 
+use super::super::surface::{SingleFieldReturn, TypeScriptSurface};
 use super::super::{
     name_style::Name,
     primitive::Scalar,
     syntax::{ArgumentList, Expression, Identifier, PropertyKey, Statement, TypeName},
 };
 
-/// Memory a value occupies in wasm32 linear memory.
+/// Memory a value occupies.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Layout {
     size: u64,
@@ -25,17 +26,15 @@ pub struct FallibleLayout {
 
 /// Memory reserved for one call that returns a struct.
 ///
-/// A wasm32 export returns a struct by writing it through a pointer it takes
+/// An export returns a struct by writing it through a pointer it takes
 /// as its first argument, and an import is handed that pointer the same way.
 pub struct ReturnArea {
     pointer: Identifier,
     size: u64,
 }
 
-/// A direct record as a wasm32 call returns it.
-///
-/// The C ABI returns a struct holding one scalar as that scalar, and any
-/// other struct through memory.
+/// A direct record as a call returns it: through memory, except that the
+/// wasm32 C ABI returns a struct holding one scalar as that scalar.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ReturnedRecord {
     ty: TypeName,
@@ -51,26 +50,27 @@ enum RecordCarrier {
 }
 
 impl Layout {
-    /// An `FfiBuf`: pointer, length, capacity and alignment.
-    pub const BUFFER: Self = Self {
-        size: 16,
-        alignment: 4,
-    };
-
-    /// A `u32` handle.
-    pub const HANDLE: Self = Self {
-        size: 4,
-        alignment: 4,
-    };
-
     /// A unit success.
     pub const UNIT: Self = Self {
         size: 0,
         alignment: 1,
     };
 
-    pub fn primitive(primitive: Primitive) -> Self {
-        let size = primitive.byte_size::<Wasm32>().get();
+    pub const fn new(size: u64, alignment: u64) -> Self {
+        Self { size, alignment }
+    }
+
+    /// An `FfiOption`: the presence flag, then the value.
+    pub fn option<S: TypeScriptSurface>(primitive: Primitive) -> Self {
+        let value = Self::primitive::<S>(primitive);
+        Self {
+            size: 2 * value.size,
+            alignment: value.alignment,
+        }
+    }
+
+    pub fn primitive<S: TypeScriptSurface>(primitive: Primitive) -> Self {
+        let size = primitive.byte_size::<S>().get();
         Self {
             size,
             alignment: size,
@@ -81,7 +81,7 @@ impl Layout {
         self.size
     }
 
-    fn record(record: &DirectRecordDecl<Wasm32>) -> Self {
+    fn record<S: TypeScriptSurface>(record: &DirectRecordDecl<S>) -> Self {
         Self {
             size: record.layout().size().get(),
             alignment: record.layout().alignment().get(),
@@ -94,13 +94,13 @@ impl Layout {
 }
 
 impl FallibleLayout {
-    pub fn new(success: Layout) -> Self {
+    pub fn new<S: TypeScriptSurface>(success: Layout) -> Self {
         let success_offset = Layout::aligned(1, success.alignment);
-        let error = Layout::aligned(success_offset + success.size, Layout::BUFFER.alignment);
+        let error = Layout::aligned(success_offset + success.size, S::BUFFER.alignment);
         Self {
             size: Layout::aligned(
-                error + Layout::BUFFER.size,
-                success.alignment.max(Layout::BUFFER.alignment),
+                error + S::BUFFER.size,
+                success.alignment.max(S::BUFFER.alignment),
             ),
             success: success_offset,
             error,
@@ -158,17 +158,17 @@ impl ReturnArea {
 }
 
 impl ReturnedRecord {
-    pub fn new(id: RecordId, context: &RenderContext<Wasm32>) -> Result<Self> {
+    pub fn new<S: TypeScriptSurface>(id: RecordId, context: &RenderContext<S>) -> Result<Self> {
         let record = context
             .record(id)
             .ok_or_else(|| Self::unsupported("record without declaration"))?;
         let RecordDecl::Direct(record) = record else {
             return Err(Self::unsupported("encoded record returned direct"));
         };
-        let carrier = match record.fields() {
-            [field] => RecordCarrier::Field {
+        let carrier = match (S::SINGLE_FIELD_RETURN, record.fields()) {
+            (SingleFieldReturn::Scalar, [field]) => RecordCarrier::Field {
                 key: PropertyKey::from_field(field.key())?,
-                scalar: Scalar::new(field.ty().primitive())?,
+                scalar: Scalar::new::<S>(field.ty().primitive())?,
             },
             _ => RecordCarrier::Memory,
         };
@@ -188,7 +188,7 @@ impl ReturnedRecord {
         self.layout
     }
 
-    /// The wasm value the record returns as, when it returns as a value.
+    /// The scalar the record returns as, when it returns as a value.
     pub fn scalar(&self) -> Option<Scalar> {
         match &self.carrier {
             RecordCarrier::Field { scalar, .. } => Some(*scalar),

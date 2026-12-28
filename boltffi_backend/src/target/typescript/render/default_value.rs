@@ -1,12 +1,11 @@
-use boltffi_binding::{
-    CustomTypeId, DefaultValue, EnumDecl, IntegerRepr, Primitive, TypeRef, Wasm32,
-};
+use boltffi_binding::{CustomTypeId, DefaultValue, EnumDecl, IntegerRepr, Primitive, TypeRef};
 
 use crate::core::{
     Error, RenderContext, Result,
     default_value::{Field as RepresentationField, Representation},
 };
 
+use super::super::surface::TypeScriptSurface;
 use super::super::{
     name_style::Name,
     syntax::{Expression, Identifier, IntegerLiteral, PropertyKey, StringLiteral},
@@ -15,10 +14,10 @@ use super::super::{
 pub struct DefaultExpression;
 
 impl DefaultExpression {
-    pub fn render(
+    pub fn render<S: TypeScriptSurface>(
         ty: &TypeRef,
         value: &DefaultValue,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Expression> {
         if let TypeRef::Optional(inner) = ty {
             return match value {
@@ -73,10 +72,10 @@ impl DefaultExpression {
         }
     }
 
-    fn custom(
+    fn custom<S: TypeScriptSurface>(
         custom_type: CustomTypeId,
         value: &DefaultValue,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Expression> {
         match Representation::resolve(custom_type, context)? {
             Representation::Transparent(representation) => {

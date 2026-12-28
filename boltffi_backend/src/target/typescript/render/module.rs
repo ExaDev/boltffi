@@ -6,6 +6,7 @@ use crate::core::{
     RenderedDeclaration, Result, TextChunk,
 };
 
+use super::super::surface::ClosureImports;
 use super::super::{name_style::ModuleName, syntax::StringLiteral};
 use super::ClosureAdapter;
 use super::Constant;
@@ -67,7 +68,19 @@ impl<'module> Module<'module> {
             .iter()
             .map(|symbol| StringLiteral::new(symbol.name().as_str()))
             .collect::<Vec<_>>();
-        let closure_adapters = ClosureAdapter::render_all(wasm_imports.closures(), context)?;
+        let closure_adapters = ClosureAdapter::render_all(
+            wasm_imports.closures().map(|closure| {
+                let registration = closure.registration();
+                (
+                    closure.invoke(),
+                    ClosureImports {
+                        call: registration.call().name().as_str().to_owned(),
+                        free: registration.free().name().as_str().to_owned(),
+                    },
+                )
+            }),
+            context,
+        )?;
         let constant_initializers = Constant::initializers(&declarations, context)?;
         let browser = FileLayout::new()
             .with_file(

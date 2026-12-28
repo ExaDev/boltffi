@@ -1,10 +1,11 @@
 use boltffi_binding::{
     BuiltinType, CallbackId, ClassId, CustomTypeId, EnumId, Primitive, RecordId, TypeRef,
-    TypeRefRender, Wasm32,
+    TypeRefRender,
 };
 
 use crate::core::{Error, RenderContext, Result};
 
+use super::super::surface::TypeScriptSurface;
 use super::super::{name_style::Name, primitive::Scalar, syntax::TypeName};
 
 pub struct Type;
@@ -15,13 +16,16 @@ pub struct RenderedType {
 }
 
 impl Type {
-    pub fn from_ref(ty: &TypeRef, context: &RenderContext<Wasm32>) -> Result<TypeName> {
+    pub fn from_ref<S: TypeScriptSurface>(
+        ty: &TypeRef,
+        context: &RenderContext<S>,
+    ) -> Result<TypeName> {
         ty.render_with(&mut TypeRefRenderer { context })
             .map(RenderedType::into_name)
     }
 
-    pub fn primitive(primitive: Primitive) -> Result<TypeName> {
-        Scalar::new(primitive).map(Scalar::ty)
+    pub fn primitive<S: TypeScriptSurface>(primitive: Primitive) -> Result<TypeName> {
+        Scalar::new::<S>(primitive).map(Scalar::ty)
     }
 
     fn unsupported<T>(shape: &'static str) -> Result<T> {
@@ -49,15 +53,15 @@ impl RenderedType {
     }
 }
 
-struct TypeRefRenderer<'context> {
-    context: &'context RenderContext<'context, Wasm32>,
+struct TypeRefRenderer<'context, S: TypeScriptSurface> {
+    context: &'context RenderContext<'context, S>,
 }
 
-impl TypeRefRender for TypeRefRenderer<'_> {
+impl<S: TypeScriptSurface> TypeRefRender for TypeRefRenderer<'_, S> {
     type Output = Result<RenderedType>;
 
     fn primitive(&mut self, primitive: Primitive) -> Self::Output {
-        Type::primitive(primitive).map(|name| RenderedType::scalar(primitive, name))
+        Type::primitive::<S>(primitive).map(|name| RenderedType::scalar(primitive, name))
     }
 
     fn string(&mut self) -> Self::Output {
@@ -141,7 +145,7 @@ impl TypeRefRender for TypeRefRenderer<'_> {
         let array = TypeName::generic("Array", [element.name]);
         match element.scalar {
             Some(primitive) => Ok(RenderedType::new(
-                match Scalar::new(primitive)?.typed_array() {
+                match Scalar::new::<S>(primitive)?.typed_array() {
                     Some(typed_array) => TypeName::union(array, typed_array),
                     None => array,
                 },

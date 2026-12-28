@@ -1,8 +1,9 @@
 use askama::Template as AskamaTemplate;
-use boltffi_binding::{CustomTypeDecl, Wasm32};
+use boltffi_binding::CustomTypeDecl;
 
 use crate::core::{Emitted, RenderContext, Result};
 
+use super::super::surface::TypeScriptSurface;
 use super::super::{name_style::Name, syntax::TypeName};
 use super::Type;
 
@@ -14,9 +15,9 @@ pub struct CustomType {
 }
 
 impl CustomType {
-    pub fn from_declaration(
+    pub fn from_declaration<S: TypeScriptSurface>(
         declaration: &CustomTypeDecl,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         Ok(Self {
             name: Name::new(declaration.name()).type_name(),

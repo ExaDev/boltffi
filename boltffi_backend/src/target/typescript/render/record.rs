@@ -1,10 +1,11 @@
 use askama::Template as AskamaTemplate;
 use boltffi_binding::{
-    ConstantOwner, DirectRecordDecl, EncodedFieldDecl, EncodedRecordDecl, RecordDecl, Wasm32,
+    ConstantOwner, DirectRecordDecl, EncodedFieldDecl, EncodedRecordDecl, RecordDecl,
 };
 
 use crate::core::{Diagnostic, Emitted, Error, RenderContext, Result};
 
+use super::super::surface::TypeScriptSurface;
 use super::super::{
     codec::{Reader, RecordDefaults, Sizer, Writer},
     name_style::Name,
@@ -45,9 +46,9 @@ struct DirectParts {
 }
 
 impl Record {
-    pub fn from_declaration(
-        declaration: &RecordDecl<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    pub fn from_declaration<S: TypeScriptSurface>(
+        declaration: &RecordDecl<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         match declaration {
             RecordDecl::Direct(record) => Self::direct(record, context),
@@ -60,7 +61,10 @@ impl Record {
             .with_diagnostics(self.diagnostics.clone()))
     }
 
-    fn direct(record: &DirectRecordDecl<Wasm32>, context: &RenderContext<Wasm32>) -> Result<Self> {
+    fn direct<S: TypeScriptSurface>(
+        record: &DirectRecordDecl<S>,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
         let writer = Identifier::known("writer");
         let reader = Identifier::known("reader");
         let value = Expression::identifier(Identifier::known("value"));
@@ -87,7 +91,7 @@ impl Record {
                         .checked_sub(parts.offset)
                         .ok_or_else(|| Self::error("direct record field layout moves backwards"))?;
                     parts.skip(padding, &writer, &reader);
-                    let scalar = Scalar::new(field.ty().primitive())?;
+                    let scalar = Scalar::new::<S>(field.ty().primitive())?;
                     let default = field
                         .meta()
                         .default()
@@ -154,9 +158,9 @@ impl Record {
         })
     }
 
-    fn encoded(
-        record: &EncodedRecordDecl<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    fn encoded<S: TypeScriptSurface>(
+        record: &EncodedRecordDecl<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let writer = Identifier::known("writer");
         let reader = Identifier::known("reader");
@@ -233,7 +237,10 @@ impl Record {
         })
     }
 
-    fn encoded_field(field: &EncodedFieldDecl, context: &RenderContext<Wasm32>) -> Result<Field> {
+    fn encoded_field<S: TypeScriptSurface>(
+        field: &EncodedFieldDecl,
+        context: &RenderContext<S>,
+    ) -> Result<Field> {
         let key = PropertyKey::from_field(field.key())?;
         Ok(Field {
             local: key.local()?,

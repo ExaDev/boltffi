@@ -1,14 +1,16 @@
 export interface {{ name }} {
 {% for method in methods %}  {{ method.name }}({% for parameter in method.parameters %}{{ parameter.name }}: {{ parameter.public_type }}{% if !loop.last %}, {% endif %}{% endfor %}): {{ method.returns.public() }};
 {% endfor %}{% for method in async_methods %}  {{ method.name }}({% for parameter in method.parameters %}{{ parameter.name }}: {{ parameter.public_type }}{% if !loop.last %}, {% endif %}{% endfor %}): Promise<{{ method.public_return }}>;
+{% endfor %}{% for method in foreign_async_methods %}  {{ method.name }}({% for parameter in method.parameters %}{{ parameter.name }}: {{ parameter.public_type }}{% if !loop.last %}, {% endif %}{% endfor %}): Promise<{{ method.returns.public() }}>;
 {% endfor %}}
 
 const {{ registry }} = new CallbackRegistry<{{ name }}>({{ registry_name }});
 
 export function {{ register }}(callback: {{ name }}): number {
-  const handle = {{ registry }}.register(callback);
+{% if let Some(create_handle) = create_handle %}  const handle = {{ registry }}.register(callback);
   return ((_exports.{{ create_handle }} as Function)(handle) as number) >>> 0;
-}
+{% else %}  return _module.callbackHandle({{ registry }}.register(callback));
+{% endif %}}
 
 export function {{ unregister }}(handle: number): void {
   {{ registry }}.release(handle);
@@ -77,6 +79,33 @@ _callbackImports[{{ clone_import }}] = (handle: number): number => {
       const errorWriter = writeUnexpectedCallbackError(_module, error);
       complete(requestId, -2, errorWriter.ptr, errorWriter.len, errorWriter.capacity);
     });
+};
+
+{% endfor %}{% for method in foreign_async_methods %}_callbackImports[{{ method.import }}] = (handle: number{% for parameter in method.parameters %}{% for binding in parameter.bindings %}, {{ binding.name }}: {{ binding.carrier_type }}{% endfor %}{% endfor %}, completion: number, context: number): void => {
+  const complete = (status: number, returned: number): void => {
+    (_exports.{{ method.complete }} as Function)(completion, context, status, returned);
+  };
+  const fail = (error: unknown): void => {
+{% if method.returns.recovery().is_empty() %}    _module.failCallback({{ method.returns.size() }}, error, complete);
+{% else %}    _module.completeCallback({{ method.returns.size() }}, (returned) => {
+{% for statement in method.returns.recovery() %}      {{ statement }}
+{% endfor %}    }, complete);
+{% endif %}  };
+  try {
+    const callback = {{ registry }}.get(handle);
+{% for parameter in method.parameters %}{% if parameter.class_release.is_some() %}    let {{ parameter.argument }}: {{ parameter.public_type }};
+{% endif %}{% for statement in parameter.setup %}    {{ statement }}
+{% endfor %}{% endfor %}    Promise.resolve()
+      .then(() => {{ method.invocation }})
+      .then((result) => {
+        _module.completeCallback({{ method.returns.size() }}, (returned) => {
+{% for statement in method.returns.statements() %}          {{ statement }}
+{% endfor %}        }, complete);
+      })
+      .catch(fail);
+  } catch (error) {
+    fail(error);
+  }
 };
 
 {% endfor %}

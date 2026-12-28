@@ -1,7 +1,8 @@
-use boltffi_binding::{Crossing, DirectValueType, Encoded, EnumDecl, Wasm32, WritePlan, wasm32};
+use boltffi_binding::{Crossing, DirectValueType, Encoded, EnumDecl, WritePlan};
 
 use crate::core::{Error, RenderContext, Result};
 
+use super::super::surface::{OptionCarrier, Placement, TypeScriptSurface};
 use super::super::{
     codec::{SizeKind, Sizer, Writer},
     name_style::Name,
@@ -12,13 +13,13 @@ use super::{
     Type,
     direct_vector::DirectVector,
     returned::{FallibleLayout, Layout, ReturnedRecord},
-    scalar_option::ScalarOption,
+    scalar_option::{ScalarOption, TaggedOption},
 };
 
 /// The result a JavaScript implementation of a callback or closure hands
 /// back to Rust.
 ///
-/// Under the wasm32 C ABI the import either returns it as one value or
+/// The import either returns it as one value or
 /// writes it through the pointer Rust passes as the first argument.
 pub struct ForeignReturn {
     public: TypeName,
@@ -27,25 +28,28 @@ pub struct ForeignReturn {
     binds_result: bool,
     statements: Vec<Statement>,
     recovery: Vec<Statement>,
+    /// Bytes the written result takes.
+    size: u64,
 }
 
 enum Stored {
     Nothing,
     Primitive(Scalar),
+    Option(TaggedOption),
     Record(ReturnedRecord),
     Encoded(WritePlan),
     Vector(DirectVector),
 }
 
 impl ForeignReturn {
-    pub fn new(
-        plan: Option<&Crossing<Wasm32>>,
-        error: Option<&Encoded<Wasm32>>,
-        context: &RenderContext<Wasm32>,
+    pub fn new<S: TypeScriptSurface>(
+        plan: Option<&Crossing<S>>,
+        error: Option<&Encoded<S>>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         match error {
             None => Self::infallible(plan, context),
-            Some(error) if error.shape() == wasm32::BufferShape::Buffer => Self::fallible(
+            Some(error) if S::placement(error.shape()) == Placement::Buffer => Self::fallible(
                 plan,
                 Type::from_ref(error.ty(), context)?,
                 error.write(),
@@ -82,14 +86,33 @@ impl ForeignReturn {
         &self.recovery
     }
 
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// The result of an implementation that always hands it back through memory, as an asynchronous one does.
+    pub fn through_memory<S: TypeScriptSurface>(
+        plan: Option<&Crossing<S>>,
+        error: Option<&Encoded<S>>,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
+        match error {
+            Some(_) => Self::new(plan, error, context),
+            None => {
+                let (public, stored) = Self::success(plan, context)?;
+                Self::stored(public, &stored, context)
+            }
+        }
+    }
+
     /// The pointer Rust passes for the import to write its result through.
     pub fn pointer() -> Identifier {
         Identifier::known("returned")
     }
 
-    fn infallible(
-        plan: Option<&Crossing<Wasm32>>,
-        context: &RenderContext<Wasm32>,
+    fn infallible<S: TypeScriptSurface>(
+        plan: Option<&Crossing<S>>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let result = Expression::identifier(Identifier::known("result"));
         let returned = |public: TypeName, carrier: TypeName, value: Expression| Self {
@@ -99,6 +122,7 @@ impl ForeignReturn {
             binds_result: true,
             statements: vec![Statement::return_value(value)],
             recovery: Vec::new(),
+            size: 0,
         };
         match plan {
             None => Ok(Self {
@@ -108,9 +132,10 @@ impl ForeignReturn {
                 binds_result: false,
                 statements: Vec::new(),
                 recovery: Vec::new(),
+                size: 0,
             }),
             Some(Crossing::Direct(DirectValueType::Primitive(primitive))) => {
-                let scalar = Scalar::new(*primitive)?;
+                let scalar = Scalar::new::<S>(*primitive)?;
                 Ok(returned(
                     scalar.ty(),
                     scalar.carrier_type(),
@@ -136,17 +161,25 @@ impl ForeignReturn {
                     )?),
                 }
             }
-            Some(Crossing::Encoded(encoded)) if encoded.shape() == wasm32::BufferShape::Buffer => {
+            Some(Crossing::Encoded(encoded))
+                if S::placement(encoded.shape()) == Placement::Buffer =>
+            {
                 Self::stored(
                     Type::from_ref(encoded.ty(), context)?,
                     &Stored::Encoded(encoded.write().clone()),
                     context,
                 )
             }
+            Some(Crossing::ScalarOption { primitive, .. })
+                if S::OPTION == OptionCarrier::Tagged =>
+            {
+                let option = TaggedOption::new::<S>(*primitive)?;
+                Self::stored(option.ty(), &Stored::Option(option), context)
+            }
             Some(Crossing::ScalarOption { primitive, .. }) => {
                 let option = ScalarOption::new(*primitive)?;
                 Ok(returned(
-                    Scalar::new(*primitive)?.ty().nullable(),
+                    Scalar::new::<S>(*primitive)?.ty().nullable(),
                     option.carrier_type(),
                     Expression::call(
                         Expression::identifier(Identifier::known("_module")),
@@ -163,14 +196,14 @@ impl ForeignReturn {
         }
     }
 
-    fn fallible(
-        plan: Option<&Crossing<Wasm32>>,
+    fn fallible<S: TypeScriptSurface>(
+        plan: Option<&Crossing<S>>,
         error: TypeName,
         error_codec: &WritePlan,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let (success, stored) = Self::success(plan, context)?;
-        let layout = FallibleLayout::new(stored.layout());
+        let layout = FallibleLayout::new::<S>(stored.layout::<S>());
         let returned = Expression::identifier(Self::pointer());
         let success_value = Identifier::known("success");
         let error_value = Identifier::known("error");
@@ -242,17 +275,18 @@ impl ForeignReturn {
                 ),
                 Self::runtime(Identifier::known("returnFailure"), [returned]),
             ],
+            size: layout.size(),
         })
     }
 
-    fn success(
-        plan: Option<&Crossing<Wasm32>>,
-        context: &RenderContext<Wasm32>,
+    fn success<S: TypeScriptSurface>(
+        plan: Option<&Crossing<S>>,
+        context: &RenderContext<S>,
     ) -> Result<(TypeName, Stored)> {
         match plan {
             None => Ok((TypeName::void(), Stored::Nothing)),
             Some(Crossing::Direct(DirectValueType::Primitive(primitive))) => {
-                let scalar = Scalar::new(*primitive)?;
+                let scalar = Scalar::new::<S>(*primitive)?;
                 Ok((scalar.ty(), Stored::Primitive(scalar)))
             }
             Some(Crossing::Direct(DirectValueType::Enum(id))) => {
@@ -263,7 +297,9 @@ impl ForeignReturn {
                 let record = ReturnedRecord::new(*id, context)?;
                 Ok((record.ty().clone(), Stored::Record(record)))
             }
-            Some(Crossing::Encoded(encoded)) if encoded.shape() == wasm32::BufferShape::Buffer => {
+            Some(Crossing::Encoded(encoded))
+                if S::placement(encoded.shape()) == Placement::Buffer =>
+            {
                 Ok((
                     Type::from_ref(encoded.ty(), context)?,
                     Stored::Encoded(encoded.write().clone()),
@@ -273,11 +309,21 @@ impl ForeignReturn {
                 let vector = DirectVector::outgoing(element, context)?;
                 Ok((vector.return_type(), Stored::Vector(vector)))
             }
+            Some(Crossing::ScalarOption { primitive, .. })
+                if S::OPTION == OptionCarrier::Tagged =>
+            {
+                let option = TaggedOption::new::<S>(*primitive)?;
+                Ok((option.ty(), Stored::Option(option)))
+            }
             _ => Err(Self::unsupported("foreign fallible success")),
         }
     }
 
-    fn stored(public: TypeName, stored: &Stored, context: &RenderContext<Wasm32>) -> Result<Self> {
+    fn stored<S: TypeScriptSurface>(
+        public: TypeName,
+        stored: &Stored,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
         Ok(Self {
             public,
             carrier: TypeName::void(),
@@ -289,12 +335,13 @@ impl ForeignReturn {
                 context,
             )?,
             recovery: Vec::new(),
+            size: stored.layout::<S>().size(),
         })
     }
 
-    fn enumeration(
+    fn enumeration<S: TypeScriptSurface>(
         id: boltffi_binding::EnumId,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<(TypeName, Scalar)> {
         let enumeration = context
             .enumeration(id)
@@ -304,7 +351,7 @@ impl ForeignReturn {
         };
         Ok((
             Name::new(enumeration.name()).type_name(),
-            Scalar::new(enumeration.repr().primitive())?,
+            Scalar::new::<S>(enumeration.repr().primitive())?,
         ))
     }
 
@@ -325,20 +372,21 @@ impl ForeignReturn {
 }
 
 impl Stored {
-    fn layout(&self) -> Layout {
+    fn layout<S: TypeScriptSurface>(&self) -> Layout {
         match self {
             Self::Nothing => Layout::UNIT,
-            Self::Primitive(scalar) => Layout::primitive(scalar.primitive()),
+            Self::Primitive(scalar) => Layout::primitive::<S>(scalar.primitive()),
+            Self::Option(option) => option.layout(),
             Self::Record(record) => record.layout(),
-            Self::Encoded(_) | Self::Vector(_) => Layout::BUFFER,
+            Self::Encoded(_) | Self::Vector(_) => S::BUFFER,
         }
     }
 
-    fn write(
+    fn write<S: TypeScriptSurface>(
         &self,
         at: Expression,
         value: Expression,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Vec<Statement>> {
         match self {
             Self::Nothing => Ok(Vec::new()),
@@ -348,7 +396,7 @@ impl Stored {
                     Identifier::known("writerFromMemory"),
                     [
                         at,
-                        Expression::integer(Layout::primitive(scalar.primitive()).size()),
+                        Expression::integer(Layout::primitive::<S>(scalar.primitive()).size()),
                     ]
                     .into_iter()
                     .collect::<ArgumentList>(),
@@ -356,6 +404,7 @@ impl Stored {
                 scalar.write_method(),
                 [value].into_iter().collect::<ArgumentList>(),
             ))]),
+            Self::Option(option) => Ok(vec![option.write(at, value)]),
             Self::Record(record) => Ok(vec![record.write(at, value)]),
             Self::Encoded(codec) => Self::encoded(codec, at, value, context),
             Self::Vector(vector) => {
@@ -371,11 +420,11 @@ impl Stored {
         }
     }
 
-    fn encoded(
+    fn encoded<S: TypeScriptSurface>(
         codec: &WritePlan,
         at: Expression,
         value: Expression,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Vec<Statement>> {
         let size = codec.size_with(&mut Sizer::new(value.clone(), context))?;
         let writer = Identifier::known("resultWriter");

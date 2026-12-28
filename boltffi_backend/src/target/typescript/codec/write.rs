@@ -1,10 +1,11 @@
 use boltffi_binding::{
     BinderId, BuiltinType, CallbackId, ClassId, CodecWrite, CustomTypeId, EnumId, MapKind,
-    Primitive, RecordId, ValueRef, Wasm32,
+    Primitive, RecordId, ValueRef,
 };
 
 use crate::core::{Error, RenderContext, Result};
 
+use super::super::surface::TypeScriptSurface;
 use super::super::{
     name_style::Name,
     primitive::Scalar,
@@ -24,19 +25,19 @@ pub struct WriteStatement {
     kind: Option<WriteKind>,
 }
 
-pub struct Writer<'context> {
+pub struct Writer<'context, S: TypeScriptSurface> {
     writer: Identifier,
     current: Expression,
     defaults: RecordDefaults,
     variant: bool,
-    context: &'context RenderContext<'context, Wasm32>,
+    context: &'context RenderContext<'context, S>,
 }
 
-impl<'context> Writer<'context> {
+impl<'context, S: TypeScriptSurface> Writer<'context, S> {
     pub fn new(
         writer: Identifier,
         current: Expression,
-        context: &'context RenderContext<'context, Wasm32>,
+        context: &'context RenderContext<'context, S>,
     ) -> Self {
         Self {
             writer,
@@ -51,7 +52,7 @@ impl<'context> Writer<'context> {
         writer: Identifier,
         current: Expression,
         defaults: RecordDefaults,
-        context: &'context RenderContext<'context, Wasm32>,
+        context: &'context RenderContext<'context, S>,
     ) -> Self {
         Self {
             writer,
@@ -174,7 +175,7 @@ impl WriteStatement {
     }
 }
 
-impl CodecWrite for Writer<'_> {
+impl<S: TypeScriptSurface> CodecWrite for Writer<'_, S> {
     type Stmt = Result<WriteStatement>;
 
     fn primitive(&mut self, primitive: Primitive, value: &ValueRef) -> Vec<Self::Stmt> {
@@ -183,7 +184,7 @@ impl CodecWrite for Writer<'_> {
                 primitive,
                 Statement::expression(Expression::call(
                     Expression::identifier(self.writer.clone()),
-                    Scalar::new(primitive)?.write_method(),
+                    Scalar::new::<S>(primitive)?.write_method(),
                     [value].into_iter().collect::<ArgumentList>(),
                 )),
             ))

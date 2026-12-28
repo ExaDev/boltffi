@@ -1,11 +1,9 @@
 use askama::Template as AskamaTemplate;
-use boltffi_binding::{
-    Crossing, DirectValueType, EnumDecl, Primitive, Signature, TypeRef, Wasm32,
-    WasmIncomingClosure, wasm32,
-};
+use boltffi_binding::{Crossing, DirectValueType, EnumDecl, Primitive, Signature, TypeRef};
 
 use crate::core::{Error, RenderContext, Result};
 
+use super::super::surface::{ClosureImports, Placement, TypeScriptSurface};
 use super::super::{
     name_style::Name,
     syntax::{ArgumentList, Expression, Identifier, StringLiteral, TypeName},
@@ -25,6 +23,8 @@ pub struct ClosureAdapter {
     parameters: Vec<Parameter>,
     invocation: Expression,
     returns: ForeignReturn,
+    /// Whether a registered closure needs a handle that names its environment.
+    native: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -34,17 +34,10 @@ struct Parameter {
 }
 
 impl ClosureAdapter {
-    pub fn from_closure(
-        closure: WasmIncomingClosure<'_>,
-        context: &RenderContext<Wasm32>,
-    ) -> Result<Option<Self>> {
-        Self::from_parts(closure.invoke(), closure.registration(), context)
-    }
-
-    pub fn from_parts(
-        invoke: &Signature<Wasm32>,
-        registration: &wasm32::IncomingClosureRegistration,
-        context: &RenderContext<Wasm32>,
+    pub fn from_parts<S: TypeScriptSurface>(
+        invoke: &Signature<S>,
+        imports: &ClosureImports,
+        context: &RenderContext<S>,
     ) -> Result<Option<Self>> {
         let Some(parameters) = invoke
             .params()
@@ -68,7 +61,9 @@ impl ClosureAdapter {
                             target: "typescript",
                             shape: "closure enum without declaration",
                         }),
-                    Crossing::Encoded(encoded) if encoded.shape() == wasm32::BufferShape::Span => {
+                    Crossing::Encoded(encoded)
+                        if S::placement(encoded.shape()) == Placement::Span =>
+                    {
                         Self::type_signature(encoded.ty(), context)
                     }
                     _ => return Ok(None),
@@ -116,21 +111,22 @@ impl ClosureAdapter {
             registry,
             register,
             unregister,
-            call_import: StringLiteral::new(registration.call().name().as_str()),
-            free_import: StringLiteral::new(registration.free().name().as_str()),
+            call_import: StringLiteral::new(&imports.call),
+            free_import: StringLiteral::new(&imports.free),
             parameters,
             invocation,
             returns,
+            native: S::HANDLE_NAMES_ENVIRONMENT,
         }))
     }
 
-    pub fn render_all<'bindings>(
-        closures: impl IntoIterator<Item = WasmIncomingClosure<'bindings>>,
-        context: &RenderContext<Wasm32>,
+    pub fn render_all<'bindings, S: TypeScriptSurface>(
+        closures: impl IntoIterator<Item = (&'bindings Signature<S>, ClosureImports)>,
+        context: &RenderContext<S>,
     ) -> Result<String> {
         closures
             .into_iter()
-            .map(|closure| Self::from_closure(closure, context))
+            .map(|(invoke, imports)| Self::from_parts(invoke, &imports, context))
             .filter_map(|adapter| match adapter {
                 Ok(Some(adapter)) => Some(adapter.render().map_err(Into::into)),
                 Ok(None) => None,
@@ -152,13 +148,13 @@ impl ClosureAdapter {
         self.register.clone()
     }
 
-    fn return_signature(
-        invoke: &Signature<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    fn return_signature<S: TypeScriptSurface>(
+        invoke: &Signature<S>,
+        context: &RenderContext<S>,
     ) -> Result<Option<String>> {
         let plan = invoke.returns();
         match invoke.error() {
-            Some(error) if error.shape() == wasm32::BufferShape::Buffer => {
+            Some(error) if S::placement(error.shape()) == Placement::Buffer => {
                 return match plan {
                     Some(Crossing::Direct(DirectValueType::Primitive(Primitive::I32))) => Ok(Some(
                         format!("ResultI32Err{}", Self::type_signature(error.ty(), context)?),
@@ -196,7 +192,9 @@ impl ClosureAdapter {
                     });
                 }
             },
-            Some(Crossing::Encoded(encoded)) if encoded.shape() == wasm32::BufferShape::Buffer => {
+            Some(Crossing::Encoded(encoded))
+                if S::placement(encoded.shape()) == Placement::Buffer =>
+            {
                 Self::type_signature(encoded.ty(), context)?
             }
             _ => return Ok(None),
@@ -221,7 +219,10 @@ impl ClosureAdapter {
         }
     }
 
-    fn type_signature(ty: &TypeRef, context: &RenderContext<Wasm32>) -> Result<String> {
+    fn type_signature<S: TypeScriptSurface>(
+        ty: &TypeRef,
+        context: &RenderContext<S>,
+    ) -> Result<String> {
         Ok(match ty {
             TypeRef::Primitive(primitive) => Self::primitive_signature(*primitive)?.to_owned(),
             TypeRef::String => "String".to_owned(),

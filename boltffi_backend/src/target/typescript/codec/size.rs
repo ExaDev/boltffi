@@ -1,10 +1,11 @@
 use boltffi_binding::{
     BinderId, BuiltinType, CallbackId, ClassId, CodecSize, CustomTypeId, EnumDecl, EnumId, MapKind,
-    Primitive, RecordId, ValueRef, Wasm32,
+    Primitive, RecordId, ValueRef,
 };
 
 use crate::core::{Error, RenderContext, Result};
 
+use super::super::surface::TypeScriptSurface;
 use super::super::{
     name_style::Name,
     syntax::{ArgumentList, Expression, Identifier},
@@ -24,15 +25,15 @@ pub struct SizeExpression {
     kind: Option<SizeKind>,
 }
 
-pub struct Sizer<'context> {
+pub struct Sizer<'context, S: TypeScriptSurface> {
     current: Expression,
     defaults: RecordDefaults,
     variant: bool,
-    context: &'context RenderContext<'context, Wasm32>,
+    context: &'context RenderContext<'context, S>,
 }
 
-impl<'context> Sizer<'context> {
-    pub fn new(current: Expression, context: &'context RenderContext<'context, Wasm32>) -> Self {
+impl<'context, S: TypeScriptSurface> Sizer<'context, S> {
+    pub fn new(current: Expression, context: &'context RenderContext<'context, S>) -> Self {
         Self {
             current,
             defaults: RecordDefaults::default(),
@@ -44,7 +45,7 @@ impl<'context> Sizer<'context> {
     pub fn defaulted(
         current: Expression,
         defaults: RecordDefaults,
-        context: &'context RenderContext<'context, Wasm32>,
+        context: &'context RenderContext<'context, S>,
     ) -> Self {
         Self {
             current,
@@ -100,7 +101,7 @@ impl<'context> Sizer<'context> {
             })?;
         match enumeration {
             EnumDecl::CStyle(enumeration) => Ok(SizeExpression::dynamic(Expression::integer(
-                enumeration.repr().primitive().byte_size::<Wasm32>().get(),
+                enumeration.repr().primitive().byte_size::<S>().get(),
             ))),
             EnumDecl::Data(enumeration) => Ok(SizeExpression::dynamic(Expression::call(
                 Expression::identifier(Name::new(enumeration.name()).codec_identifier()?),
@@ -141,9 +142,9 @@ impl SizeExpression {
         }
     }
 
-    fn primitive(primitive: Primitive) -> Self {
+    fn primitive<S: TypeScriptSurface>(primitive: Primitive) -> Self {
         Self {
-            expression: Expression::integer(primitive.byte_size::<Wasm32>().get()),
+            expression: Expression::integer(primitive.byte_size::<S>().get()),
             kind: Some(SizeKind::Primitive(primitive)),
         }
     }
@@ -156,11 +157,11 @@ impl SizeExpression {
     }
 }
 
-impl CodecSize for Sizer<'_> {
+impl<S: TypeScriptSurface> CodecSize for Sizer<'_, S> {
     type Expr = Result<SizeExpression>;
 
     fn primitive(&mut self, primitive: Primitive, _value: &ValueRef) -> Self::Expr {
-        Ok(SizeExpression::primitive(primitive))
+        Ok(SizeExpression::primitive::<S>(primitive))
     }
 
     fn string(&mut self, value: &ValueRef) -> Self::Expr {
@@ -264,7 +265,7 @@ impl CodecSize for Sizer<'_> {
                             .render()?,
                         Identifier::known("length"),
                     )
-                    .multiply(Expression::integer(primitive.byte_size::<Wasm32>().get())),
+                    .multiply(Expression::integer(primitive.byte_size::<S>().get())),
                 ),
             )),
             _ => Ok(SizeExpression::dynamic(Expression::invoke(

@@ -2,9 +2,21 @@ use boltffi_binding::Primitive;
 
 use crate::core::{Error, Result};
 
-use super::super::syntax::{Expression, Identifier, TypeName};
-use super::Type;
+use super::super::{
+    primitive::Scalar,
+    surface::TypeScriptSurface,
+    syntax::{Expression, Identifier, Statement, StringLiteral, TypeName},
+};
+use super::{Type, returned::Layout};
 
+/// An optional primitive that crosses as an `FfiOption` in memory.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct TaggedOption {
+    scalar: Scalar,
+    layout: Layout,
+}
+
+/// An optional primitive that crosses as one number.
 pub struct ScalarOption {
     kind: ScalarKind,
 }
@@ -19,6 +31,55 @@ enum ScalarKind {
     I32,
     U32,
     F64,
+}
+
+impl TaggedOption {
+    pub fn new<S: TypeScriptSurface>(primitive: Primitive) -> Result<Self> {
+        Ok(Self {
+            scalar: Scalar::new::<S>(primitive)?,
+            layout: Layout::option::<S>(primitive),
+        })
+    }
+
+    pub fn ty(&self) -> TypeName {
+        self.scalar.ty().nullable()
+    }
+
+    pub fn layout(&self) -> Layout {
+        self.layout
+    }
+
+    /// Lends `value` to a call, as the address of its `FfiOption`.
+    pub fn lend(&self, value: Expression) -> Expression {
+        self.on_module("lendOption", [value])
+    }
+
+    /// The value of the `FfiOption` at `at`.
+    pub fn read(&self, at: Expression) -> Expression {
+        self.on_module("readOption", [at])
+    }
+
+    /// Stores `value` as the `FfiOption` at `at`.
+    pub fn write(&self, at: Expression, value: Expression) -> Statement {
+        Statement::expression(self.on_module("writeOption", [at, value]))
+    }
+
+    fn on_module(
+        &self,
+        method: &'static str,
+        arguments: impl IntoIterator<Item = Expression>,
+    ) -> Expression {
+        Expression::call(
+            Expression::identifier(Identifier::known("_module")),
+            Identifier::known(method),
+            arguments
+                .into_iter()
+                .chain([Expression::string(StringLiteral::new(
+                    self.scalar.element_name(),
+                ))])
+                .collect(),
+        )
+    }
 }
 
 impl ScalarOption {
@@ -39,8 +100,8 @@ impl ScalarOption {
         Ok(Self { kind })
     }
 
-    pub fn ty(&self) -> Result<TypeName> {
-        Type::primitive(self.kind.primitive()).map(TypeName::nullable)
+    pub fn ty<S: TypeScriptSurface>(&self) -> Result<TypeName> {
+        Type::primitive::<S>(self.kind.primitive()).map(TypeName::nullable)
     }
 
     pub fn argument(&self, value: Expression) -> Expression {

@@ -1,17 +1,22 @@
 use boltffi_binding::{
     Crossing, DirectValueType, DirectVectorElementType, EnumDecl, HandlePresence, HandleTarget,
-    Primitive, TypeRef, Wasm32, wasm32,
+    Primitive, TypeRef,
 };
 
 use crate::core::{Error, RenderContext, Result};
 
+use super::super::surface::{OptionCarrier, Placement, TypeScriptSurface};
 use super::super::{
     codec::Reader,
     name_style::Name,
     primitive::Scalar,
     syntax::{ArgumentList, Expression, Identifier, Statement, TypeName},
 };
-use super::{Type, direct_vector::DirectVector, scalar_option::ScalarOption};
+use super::{
+    Type,
+    direct_vector::DirectVector,
+    scalar_option::{ScalarOption, TaggedOption},
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Parameter {
@@ -30,9 +35,9 @@ pub struct Binding {
 }
 
 impl Parameter {
-    pub fn from_declaration(
-        parameter: &boltffi_binding::Param<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    pub fn from_declaration<S: TypeScriptSurface>(
+        parameter: &boltffi_binding::Param<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let name = Name::new(parameter.name()).identifier()?;
         let parameter = Self::crossing(
@@ -43,23 +48,21 @@ impl Parameter {
         Ok(Self { name, ..parameter })
     }
 
-    fn crossing(
+    fn crossing<S: TypeScriptSurface>(
         name: Identifier,
-        crossing: &Crossing<Wasm32>,
-        context: &RenderContext<Wasm32>,
+        crossing: &Crossing<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         match crossing {
             Crossing::Direct(ty) => Self::direct(name, ty, context),
-            Crossing::Encoded(encoded) => match encoded.shape() {
-                wasm32::BufferShape::Span => {
-                    Self::encoded(name, encoded.ty(), encoded.read(), context)
-                }
+            Crossing::Encoded(encoded) => match S::placement(encoded.shape()) {
+                Placement::Span => Self::encoded(name, encoded.ty(), encoded.read(), context),
                 _ => Err(Self::unsupported("imported encoded parameter shape")),
             },
             Crossing::Handle {
                 target, presence, ..
             } => Self::handle(name, target, *presence, context),
-            Crossing::ScalarOption { primitive, .. } => Self::scalar_option(name, *primitive),
+            Crossing::ScalarOption { primitive, .. } => Self::scalar_option::<S>(name, *primitive),
             Crossing::DirectVec { element, .. } => Self::direct_vector(name, element, context),
             Crossing::Custom { id, representation } => {
                 let parameter = Self::crossing(name, representation, context)?;
@@ -72,8 +75,8 @@ impl Parameter {
         }
     }
 
-    pub fn primitive(name: Identifier, primitive: Primitive) -> Result<Self> {
-        let scalar = Scalar::new(primitive)?;
+    pub fn primitive<S: TypeScriptSurface>(name: Identifier, primitive: Primitive) -> Result<Self> {
+        let scalar = Scalar::new::<S>(primitive)?;
         let value = Expression::identifier(name.clone());
         Ok(Self {
             class_release: None,
@@ -88,13 +91,13 @@ impl Parameter {
         })
     }
 
-    fn direct(
+    fn direct<S: TypeScriptSurface>(
         name: Identifier,
         ty: &DirectValueType,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         match ty {
-            DirectValueType::Primitive(primitive) => Self::primitive(name, *primitive),
+            DirectValueType::Primitive(primitive) => Self::primitive::<S>(name, *primitive),
             DirectValueType::Enum(id) => {
                 let enumeration = context
                     .enumeration(*id)
@@ -103,7 +106,7 @@ impl Parameter {
                     return Err(Self::unsupported("direct data enum parameter"));
                 };
                 let public_type = Name::new(enumeration.name()).type_name();
-                let mut parameter = Self::primitive(name, enumeration.repr().primitive())?;
+                let mut parameter = Self::primitive::<S>(name, enumeration.repr().primitive())?;
                 parameter.public_type = public_type.clone();
                 parameter.argument = parameter.argument.cast(public_type);
                 Ok(parameter)
@@ -156,11 +159,11 @@ impl Parameter {
         }
     }
 
-    fn encoded(
+    fn encoded<S: TypeScriptSurface>(
         name: Identifier,
         ty: &TypeRef,
         codec: &boltffi_binding::ReadPlan,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let span = Identifier::parse(format!("{name}Span"))?;
         let reader = Identifier::parse(format!("{name}Reader"))?;
@@ -190,13 +193,31 @@ impl Parameter {
         })
     }
 
-    fn scalar_option(name: Identifier, primitive: Primitive) -> Result<Self> {
+    fn scalar_option<S: TypeScriptSurface>(name: Identifier, primitive: Primitive) -> Result<Self> {
+        if S::OPTION == OptionCarrier::Tagged {
+            let option = TaggedOption::new::<S>(primitive)?;
+            let pointer = Identifier::parse(format!("{name}Pointer"))?;
+            return Ok(Self {
+                class_release: None,
+                public_type: option.ty(),
+                bindings: vec![Binding {
+                    name: pointer.clone(),
+                    carrier_type: TypeName::number(),
+                }],
+                setup: vec![Statement::constant(
+                    name.clone(),
+                    option.read(Expression::identifier(pointer)),
+                )],
+                argument: Expression::identifier(name.clone()),
+                name,
+            });
+        }
         let option = ScalarOption::new(primitive)?;
         let value = Expression::identifier(name.clone());
         Ok(Self {
             class_release: None,
             name: name.clone(),
-            public_type: Scalar::new(primitive)?.ty().nullable(),
+            public_type: Scalar::new::<S>(primitive)?.ty().nullable(),
             bindings: vec![Binding {
                 name,
                 carrier_type: option.carrier_type(),
@@ -210,10 +231,10 @@ impl Parameter {
         })
     }
 
-    fn direct_vector(
+    fn direct_vector<S: TypeScriptSurface>(
         name: Identifier,
         element: &DirectVectorElementType,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let vector = DirectVector::outgoing(element, context)?;
         let span = Identifier::parse(format!("{name}Span"))?;
@@ -244,11 +265,11 @@ impl Parameter {
         })
     }
 
-    fn handle(
+    fn handle<S: TypeScriptSurface>(
         name: Identifier,
         target: &HandleTarget,
         presence: HandlePresence,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let HandleTarget::Class(class) = target else {
             return Err(Self::unsupported("imported handle parameter"));

@@ -1,4 +1,4 @@
-use boltffi_binding::Primitive;
+use boltffi_binding::{Primitive, Surface};
 
 use crate::core::Result;
 
@@ -7,10 +7,12 @@ use super::syntax::{Expression, Identifier, TypeName};
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Scalar {
     primitive: Primitive,
+    /// Whether a pointer-width integer takes eight bytes.
+    wide: bool,
 }
 
 impl Scalar {
-    pub fn new(primitive: Primitive) -> Result<Self> {
+    pub fn new<S: Surface>(primitive: Primitive) -> Result<Self> {
         match primitive {
             Primitive::Bool
             | Primitive::I8
@@ -24,7 +26,10 @@ impl Scalar {
             | Primitive::ISize
             | Primitive::USize
             | Primitive::F32
-            | Primitive::F64 => Ok(Self { primitive }),
+            | Primitive::F64 => Ok(Self {
+                primitive,
+                wide: S::POINTER_SIZE.get() == 8,
+            }),
         }
     }
 
@@ -49,6 +54,7 @@ impl Scalar {
     pub fn lift(self, value: Expression) -> Expression {
         match self.primitive {
             Primitive::Bool => value.not_zero(),
+            Primitive::USize if self.wide => value,
             Primitive::U32 | Primitive::USize => value.unsigned_shift_right(0),
             Primitive::U64 => Expression::invoke(
                 Identifier::known("__boltffiAsUintN"),
@@ -101,6 +107,8 @@ impl Scalar {
             Primitive::U32 => "readU32",
             Primitive::I64 => "readI64",
             Primitive::U64 => "readU64",
+            Primitive::ISize if self.wide => "readISize64",
+            Primitive::USize if self.wide => "readUSize64",
             Primitive::ISize => "readISize",
             Primitive::USize => "readUSize",
             Primitive::F32 => "readF32",
@@ -119,6 +127,8 @@ impl Scalar {
             Primitive::U32 => "writeU32",
             Primitive::I64 => "writeI64",
             Primitive::U64 => "writeU64",
+            Primitive::ISize if self.wide => "writeISize64",
+            Primitive::USize if self.wide => "writeUSize64",
             Primitive::ISize => "writeISize",
             Primitive::USize => "writeUSize",
             Primitive::F32 => "writeF32",
@@ -137,6 +147,8 @@ impl Scalar {
             Primitive::U32 => "readU32Array",
             Primitive::I64 => "readI64Array",
             Primitive::U64 => "readU64Array",
+            Primitive::ISize if self.wide => "readISize64Array",
+            Primitive::USize if self.wide => "readUSize64Array",
             Primitive::ISize => "readISizeArray",
             Primitive::USize => "readUSizeArray",
             Primitive::F32 => "readF32Array",
@@ -151,6 +163,8 @@ impl Scalar {
             Primitive::U8 => "takeOptionalU8",
             Primitive::I16 => "takeOptionalI16",
             Primitive::U16 => "takeOptionalU16",
+            Primitive::ISize if self.wide => "takeOptionalISize",
+            Primitive::USize if self.wide => "takeOptionalUSize",
             Primitive::I32 | Primitive::ISize => "takeOptionalI32",
             Primitive::U32 | Primitive::USize => "takeOptionalU32",
             Primitive::I64 => "takeOptionalI64",
@@ -160,9 +174,29 @@ impl Scalar {
         })
     }
 
+    /// The name the native runtime reads and writes this scalar by.
+    pub fn element_name(self) -> &'static str {
+        match self.primitive {
+            Primitive::Bool => "bool",
+            Primitive::I8 => "i8",
+            Primitive::U8 => "u8",
+            Primitive::I16 => "i16",
+            Primitive::U16 => "u16",
+            Primitive::I32 => "i32",
+            Primitive::U32 => "u32",
+            Primitive::I64 => "i64",
+            Primitive::U64 => "u64",
+            Primitive::ISize => "isize",
+            Primitive::USize => "usize",
+            Primitive::F32 => "f32",
+            Primitive::F64 => "f64",
+        }
+    }
+
     pub fn typed_array(self) -> Option<TypeName> {
         Some(TypeName::named(match self.primitive {
             Primitive::Bool => return None,
+            Primitive::ISize | Primitive::USize if self.wide => return None,
             Primitive::I8 => "Int8Array",
             Primitive::U8 => "Uint8Array",
             Primitive::I16 => "Int16Array",

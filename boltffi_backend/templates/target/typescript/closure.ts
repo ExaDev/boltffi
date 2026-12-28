@@ -3,7 +3,7 @@ export type {{ name }} = ({% for parameter in parameters %}{{ parameter.imported
 const {{ registry }} = new CallbackRegistry<{{ name }}>({{ registry_name }});
 
 export function {{ register }}(callback: {{ name }}): number {
-  return {{ registry }}.register(callback);
+  return {% if native %}_module.callbackHandle({{ registry }}.register(callback)){% else %}{{ registry }}.register(callback){% endif %};
 }
 
 export function {{ unregister }}(handle: number): void {

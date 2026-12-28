@@ -1,8 +1,9 @@
 use askama::Template as AskamaTemplate;
-use boltffi_binding::{ClassDecl, ConstantOwner, Wasm32};
+use boltffi_binding::{ClassDecl, ConstantOwner};
 
 use crate::core::{CoverageMode, Diagnostic, Emitted, Error, RenderContext, Result};
 
+use super::super::surface::TypeScriptSurface;
 use super::super::{
     name_style::Name,
     syntax::{Identifier, MethodDeclaration, TypeName},
@@ -21,9 +22,9 @@ pub struct Class {
 }
 
 impl Class {
-    pub fn from_declaration(
-        declaration: &ClassDecl<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    pub fn from_declaration<S: TypeScriptSurface>(
+        declaration: &ClassDecl<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let name = Name::new(declaration.name()).type_name();
         let finalizer = Identifier::parse(format!("_{name}Finalizer"))?;

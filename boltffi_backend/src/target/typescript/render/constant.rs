@@ -1,8 +1,9 @@
 use askama::Template as AskamaTemplate;
-use boltffi_binding::{ConstantDecl, ConstantOwner, ConstantValueDecl, DeclarationRef, Wasm32};
+use boltffi_binding::{ConstantDecl, ConstantOwner, ConstantValueDecl, DeclarationRef};
 
 use crate::core::{Emitted, Error, RenderContext, RenderedDeclaration, Result};
 
+use super::super::surface::TypeScriptSurface;
 use super::super::{
     name_style::Name,
     syntax::{Expression, Identifier, TypeName},
@@ -45,9 +46,9 @@ struct Accessor {
 }
 
 impl Constant {
-    pub fn from_declaration(
-        declaration: &ConstantDecl<Wasm32>,
-        context: &RenderContext<Wasm32>,
+    pub fn from_declaration<S: TypeScriptSurface>(
+        declaration: &ConstantDecl<S>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let owner = declaration
             .owner()
@@ -92,9 +93,9 @@ impl Constant {
         Ok(Emitted::primary(AskamaTemplate::render(self)?))
     }
 
-    pub fn initializers(
-        declarations: &[RenderedDeclaration<'_, Wasm32>],
-        context: &RenderContext<Wasm32>,
+    pub fn initializers<S: TypeScriptSurface>(
+        declarations: &[RenderedDeclaration<'_, S>],
+        context: &RenderContext<S>,
     ) -> Result<String> {
         declarations
             .iter()
@@ -154,7 +155,10 @@ impl Constant {
         })
     }
 
-    fn owner_name(owner: ConstantOwner, context: &RenderContext<Wasm32>) -> Result<TypeName> {
+    fn owner_name<S: TypeScriptSurface>(
+        owner: ConstantOwner,
+        context: &RenderContext<S>,
+    ) -> Result<TypeName> {
         let name = context
             .constant_owner_name(owner)
             .ok_or_else(|| Self::unsupported("missing associated constant owner"))?;
@@ -170,18 +174,24 @@ impl Constant {
 }
 
 impl AssociatedConstants {
-    pub(super) fn object(owner: ConstantOwner, context: &RenderContext<Wasm32>) -> Result<Self> {
+    pub(super) fn object<S: TypeScriptSurface>(
+        owner: ConstantOwner,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
         Self::new(owner, MemberStyle::Object, context)
     }
 
-    pub(super) fn class(owner: ConstantOwner, context: &RenderContext<Wasm32>) -> Result<Self> {
+    pub(super) fn class<S: TypeScriptSurface>(
+        owner: ConstantOwner,
+        context: &RenderContext<S>,
+    ) -> Result<Self> {
         Self::new(owner, MemberStyle::Class, context)
     }
 
-    fn new(
+    fn new<S: TypeScriptSurface>(
         owner: ConstantOwner,
         style: MemberStyle,
-        context: &RenderContext<Wasm32>,
+        context: &RenderContext<S>,
     ) -> Result<Self> {
         let constants = context
             .associated_constants(owner)
