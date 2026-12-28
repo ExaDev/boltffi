@@ -345,7 +345,8 @@ pub(crate) struct JniLinkerArgs<'a> {
     pub(crate) jni_glue: &'a Path,
     pub(crate) link_input: &'a JvmNativeLinkInput,
     pub(crate) jni_dir: &'a Path,
-    pub(crate) jni_include_directories: &'a JniIncludeDirectories,
+    /// The JDK's headers, which only JNI glue includes.
+    pub(crate) jni_include_directories: Option<&'a JniIncludeDirectories>,
     pub(crate) rustflag_linker_args: &'a [String],
     pub(crate) native_link_search_paths: &'a [String],
     pub(crate) native_static_libraries: &'a [String],
@@ -466,7 +467,7 @@ pub(crate) fn compile_jni_library_with_layout(
                 jni_glue: &jni_glue,
                 link_input: &link_input,
                 jni_dir,
-                jni_include_directories: &jni_include_directories,
+                jni_include_directories: Some(&jni_include_directories),
                 rustflag_linker_args: packaging_target.toolchain.jni_rustflag_linker_args(),
                 native_link_search_paths: &build_artifacts.native_link_search_paths,
                 native_static_libraries: &build_artifacts.native_static_libraries,
@@ -482,7 +483,7 @@ pub(crate) fn compile_jni_library_with_layout(
             jni_glue: &jni_glue,
             link_input: &link_input,
             jni_dir,
-            jni_include_directories: &jni_include_directories,
+            jni_include_directories: Some(&jni_include_directories),
             rustflag_linker_args: packaging_target.toolchain.jni_rustflag_linker_args(),
             native_link_search_paths: &build_artifacts.native_link_search_paths,
             native_static_libraries: &build_artifacts.native_static_libraries,
@@ -990,11 +991,11 @@ pub(crate) fn clang_style_jni_linker_args(args: &JniLinkerArgs<'_>) -> Vec<Strin
         args.jni_glue.display().to_string(),
     ]);
     resolved_args.extend(clang_link_input_args(args.host_target, args.link_input));
-    resolved_args.extend([
-        format!("-I{}", args.jni_dir.display()),
-        format!("-I{}", args.jni_include_directories.shared.display()),
-        format!("-I{}", args.jni_include_directories.platform.display()),
-    ]);
+    resolved_args.extend(
+        include_directories(args)
+            .iter()
+            .map(|directory| format!("-I{}", directory.display())),
+    );
     resolved_args.extend(args.rustflag_linker_args.iter().cloned());
     resolved_args.extend(link_search_path_flags(args.native_link_search_paths));
     resolved_args.extend(clang_native_static_library_flags(
@@ -1010,6 +1011,18 @@ pub(crate) fn clang_style_jni_linker_args(args: &JniLinkerArgs<'_>) -> Vec<Strin
         resolved_args.push(rpath_flag.to_string());
     }
     resolved_args
+}
+
+fn include_directories<'a>(args: &JniLinkerArgs<'a>) -> Vec<&'a Path> {
+    std::iter::once(args.jni_dir)
+        .chain(
+            args.jni_include_directories
+                .into_iter()
+                .flat_map(|directories| {
+                    [directories.shared.as_path(), directories.platform.as_path()]
+                }),
+        )
+        .collect()
 }
 
 fn clang_undefined_symbol_policy_flags(host_target: JavaHostTarget) -> Vec<String> {
@@ -1074,11 +1087,13 @@ pub(crate) fn msvc_style_jni_linker_args(
     if args.emit_debug_info {
         resolved_args.push("/Z7".to_string());
     }
+    resolved_args.extend([args.jni_glue.display().to_string()]);
+    resolved_args.extend(
+        include_directories(args)
+            .iter()
+            .map(|directory| format!("/I{}", directory.display())),
+    );
     resolved_args.extend([
-        args.jni_glue.display().to_string(),
-        format!("/I{}", args.jni_dir.display()),
-        format!("/I{}", args.jni_include_directories.shared.display()),
-        format!("/I{}", args.jni_include_directories.platform.display()),
         "/link".to_string(),
         format!("/OUT:{}", args.output_lib.display()),
     ]);
@@ -1804,7 +1819,7 @@ mod tests {
                 jni_glue: Path::new("/tmp/jni/jni_glue.c"),
                 link_input: &link_input,
                 jni_dir: Path::new("/tmp/jni"),
-                jni_include_directories: &include_directories,
+                jni_include_directories: Some(&include_directories),
                 rustflag_linker_args: &[
                     "-L/tmp/rustflag-native".to_string(),
                     "-luser32".to_string(),
@@ -1855,7 +1870,7 @@ mod tests {
             jni_glue: Path::new("/tmp/jni/jni_glue.c"),
             link_input: &link_input,
             jni_dir: Path::new("/tmp/jni"),
-            jni_include_directories: &include_directories,
+            jni_include_directories: Some(&include_directories),
             rustflag_linker_args: &[],
             native_link_search_paths: &[],
             native_static_libraries: &[
@@ -1905,7 +1920,7 @@ mod tests {
             jni_glue: Path::new("/tmp/jni/jni_glue.c"),
             link_input: &link_input,
             jni_dir: Path::new("/tmp/jni"),
-            jni_include_directories: &include_directories,
+            jni_include_directories: Some(&include_directories),
             rustflag_linker_args: &[],
             native_link_search_paths: &[],
             native_static_libraries: &[],
@@ -1947,7 +1962,7 @@ mod tests {
                 jni_glue: Path::new("/tmp/jni/jni_glue.c"),
                 link_input: &link_input,
                 jni_dir: Path::new("/tmp/jni"),
-                jni_include_directories: &include_directories,
+                jni_include_directories: Some(&include_directories),
                 rustflag_linker_args: &[],
                 native_link_search_paths: &[],
                 native_static_libraries: &[],

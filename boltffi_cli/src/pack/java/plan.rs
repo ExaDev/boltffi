@@ -358,10 +358,23 @@ fn ensure_java_ir_regeneration(regenerate: bool) -> Result<()> {
 }
 
 fn ensure_jvm_pack_cargo_args_supported(cargo_args: &[String], command_name: &str) -> Result<()> {
+    ensure_native_pack_cargo_args_supported(
+        cargo_args,
+        command_name,
+        "targets.java.jvm.host_targets",
+    )
+}
+
+/// Refuses a Cargo `--target`, because `setting` lists the hosts to build for.
+pub(crate) fn ensure_native_pack_cargo_args_supported(
+    cargo_args: &[String],
+    command_name: &str,
+    setting: &str,
+) -> Result<()> {
     if let Some(target_selector) = Cargo::current(cargo_args)?.target_selector() {
         return Err(CliError::CommandFailed {
             command: format!(
-                "{command_name} resolves desktop targets from targets.java.jvm.host_targets; remove cargo --target '{}'",
+                "{command_name} resolves desktop targets from {setting}; remove cargo --target '{}'",
                 target_selector
             ),
             status: None,
@@ -481,6 +494,31 @@ fn resolve_jvm_packaging_targets(
     strip_symbols: bool,
     binding_expansion: Option<&BindingExpansion>,
 ) -> Result<Vec<JvmPackagingTarget>> {
+    let targets = resolve_native_packaging_targets(
+        config,
+        build_cargo_args,
+        release,
+        build_profile,
+        host_targets,
+        strip_symbols,
+        binding_expansion,
+    )?;
+    targets
+        .iter()
+        .try_for_each(|target| resolve_jni_include_directories(&target.cargo_context).map(drop))?;
+    Ok(targets)
+}
+
+/// Resolves how the library is built for each of `host_targets`, for any target that links C glue with it.
+pub(crate) fn resolve_native_packaging_targets(
+    config: &Config,
+    build_cargo_args: &[String],
+    release: bool,
+    build_profile: CargoBuildProfile,
+    host_targets: &[JavaHostTarget],
+    strip_symbols: bool,
+    binding_expansion: Option<&BindingExpansion>,
+) -> Result<Vec<JvmPackagingTarget>> {
     let current_host = JavaHostTarget::current().ok_or_else(|| CliError::CommandFailed {
         command:
             "JVM packaging is only supported on darwin-arm64, darwin-x86_64, linux-x86_64, linux-aarch64, and windows-x86_64 hosts".to_string(),
@@ -530,7 +568,6 @@ fn resolve_jvm_packaging_targets(
                 cargo_command_args: cargo_command_args.clone(),
                 toolchain_selector: toolchain_selector.clone(),
             };
-            let _ = resolve_jni_include_directories(&cargo_context)?;
             Ok(JvmPackagingTarget {
                 cargo_context,
                 toolchain,
