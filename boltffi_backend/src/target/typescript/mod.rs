@@ -779,6 +779,27 @@ mod tests {
     }
 
     #[test]
+    fn ordered_maps_cross_like_hash_maps() {
+        let render = |map: &str| {
+            let source = format!(
+                "#[export] pub fn echo(value: std::collections::{map}<String, Vec<i32>>) -> std::collections::{map}<String, Vec<i32>> {{ value }}"
+            );
+            let source = boltffi_test_source::scan_file(
+                syn::parse_str(&source).expect("valid source"),
+                PackageInfo::new("demo", None),
+            )
+            .expect("source scans");
+            TypeScriptHost::new("demo")
+                .expect("module name")
+                .into_target()
+                .render(&lower::<Wasm32>(&source).expect("source lowers"))
+                .expect("TypeScript target renders")
+        };
+
+        assert_eq!(render("BTreeMap"), render("HashMap"));
+    }
+
+    #[test]
     fn browser_init_accepts_a_precompiled_wasm_module_source() {
         let output = TypeScriptHost::new("demo")
             .expect("host constructs")
