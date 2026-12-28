@@ -177,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "boltffi_core",
  "boltffi_dart_runtime",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_ast"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_backend"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "askama",
  "boltffi_ast",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_bindgen"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "boltffi_ast",
  "boltffi_backend",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_binding"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "boltffi_ast",
  "boltffi_core",
@@ -242,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_cli"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "askama",
  "boltffi_backend",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_core"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "boltffi_macros",
  "mimalloc",
@@ -289,11 +289,11 @@ dependencies = [
 
 [[package]]
 name = "boltffi_dart_runtime"
-version = "0.33.1"
+version = "0.33.2"
 
 [[package]]
 name = "boltffi_diagnostics"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "boltffi",
  "trybuild",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_macros"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "boltffi_ast",
  "boltffi_binding",
@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_scan"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "boltffi_ast",
  "proc-macro2",
@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_test_source"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "boltffi_ast",
  "boltffi_binding",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_testing"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "boltffi_ast",
  "boltffi_core",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_tests"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "boltffi",
  "boltffi_ast",
@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "boltffi_verify"
-version = "0.33.1"
+version = "0.33.2"
 dependencies = [
  "thiserror",
  "tree-sitter",
