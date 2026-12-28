@@ -7,7 +7,7 @@ use crate::{
         format_command_for_log,
         java::{
             link::{
-                JniLinkerArgs, JvmBuildArtifacts, clang_style_jni_linker_args,
+                JniLinkerArgs, JvmBuildArtifacts, JvmNativeLinkInput, clang_style_jni_linker_args,
                 msvc_style_jni_linker_args, resolve_jvm_native_link_input,
             },
             plan::JvmPackagingTarget,
@@ -53,6 +53,11 @@ impl NodeLibrary<'_> {
             library,
             self.artifacts.static_library_filename.as_deref(),
         )?;
+        // The C file names every function that it calls. The rest would only make the library larger, and an archive that holds the import library of a Windows system library more than once does not link as a whole.
+        let link_input = match link_input {
+            JvmNativeLinkInput::Staticlib(path) => JvmNativeLinkInput::StaticlibParts(path),
+            link_input => link_input,
+        };
         let include = self
             .source
             .parent()

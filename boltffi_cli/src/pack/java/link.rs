@@ -379,7 +379,10 @@ pub(crate) struct JniIncludeDirectories {
 }
 
 pub(crate) enum JvmNativeLinkInput {
+    /// Every member of the archive becomes part of the library.
     Staticlib(PathBuf),
+    /// Only what the C file needs of the archive becomes part of the library, and the library does not export it.
+    StaticlibParts(PathBuf),
     Cdylib(PathBuf),
 }
 
@@ -387,7 +390,7 @@ impl JvmNativeLinkInput {
     #[cfg(test)]
     pub(crate) fn path(&self) -> &Path {
         match self {
-            Self::Staticlib(path) | Self::Cdylib(path) => path,
+            Self::Staticlib(path) | Self::StaticlibParts(path) | Self::Cdylib(path) => path,
         }
     }
 
@@ -1064,6 +1067,22 @@ fn clang_link_input_args(
                 vec![path.display().to_string()]
             }
         },
+        JvmNativeLinkInput::StaticlibParts(path) => match host_target {
+            JavaHostTarget::DarwinArm64 | JavaHostTarget::DarwinX86_64 => vec![
+                format!("-Wl,-load_hidden,{}", path.display()),
+                "-Wl,-dead_strip".to_string(),
+            ],
+            JavaHostTarget::LinuxX86_64 | JavaHostTarget::LinuxAarch64 => vec![
+                path.display().to_string(),
+                "-Wl,--exclude-libs,ALL".to_string(),
+                "-Wl,--gc-sections".to_string(),
+            ],
+            JavaHostTarget::Current
+            | JavaHostTarget::WindowsX86_64
+            | JavaHostTarget::WindowsAarch64 => {
+                vec![path.display().to_string()]
+            }
+        },
     }
 }
 
@@ -1114,7 +1133,7 @@ pub(crate) fn msvc_style_jni_linker_args(
         JvmNativeLinkInput::Staticlib(path) => {
             resolved_args.push(format!("/WHOLEARCHIVE:{}", path.display()));
         }
-        JvmNativeLinkInput::Cdylib(path) => {
+        JvmNativeLinkInput::StaticlibParts(path) | JvmNativeLinkInput::Cdylib(path) => {
             resolved_args.push(path.display().to_string());
         }
     }
@@ -1556,7 +1575,7 @@ mod tests {
     use super::{
         DesktopJniStripMode, JniIncludeDirectories, JniLinkerArgs, JvmNativeLinkInput,
         JvmNativePackageLayout, apple_dsym_bundle_path, apply_jvm_cargo_package_selection,
-        bundled_jvm_shared_library_path, clang_native_static_library_flags,
+        bundled_jvm_shared_library_path, clang_link_input_args, clang_native_static_library_flags,
         clang_release_optimization_flags, clang_style_jni_linker_args,
         clang_undefined_symbol_policy_flags, compiler_tool_version_suffix, desktop_jni_strip_mode,
         existing_jvm_shared_library_path, extract_library_filenames,
@@ -1945,6 +1964,24 @@ mod tests {
         });
 
         assert!(args.contains(&"-g".to_string()));
+    }
+
+    #[test]
+    fn links_only_the_needed_parts_of_an_archive() {
+        let archive = JvmNativeLinkInput::StaticlibParts(PathBuf::from("libdemo.a"));
+
+        assert_eq!(
+            clang_link_input_args(JavaHostTarget::DarwinArm64, &archive),
+            ["-Wl,-load_hidden,libdemo.a", "-Wl,-dead_strip"]
+        );
+        assert_eq!(
+            clang_link_input_args(JavaHostTarget::LinuxX86_64, &archive),
+            ["libdemo.a", "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections"]
+        );
+        assert_eq!(
+            clang_link_input_args(JavaHostTarget::WindowsAarch64, &archive),
+            ["libdemo.a"]
+        );
     }
 
     #[test]
