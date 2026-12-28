@@ -249,20 +249,22 @@ impl Record {
                         "    ",
                     ),
                     name: field_name(field.key())?,
-                    ty: type_name::type_ref(field.ty(), context)?,
+                    ty: type_name::type_ref_qualified(field.ty(), &namespace, context)?,
                     offset: None,
                     marshal_i1: false,
                     default: field
                         .meta()
                         .default()
                         .map(|value| {
-                            DefaultExpression::render(field.ty(), value, None, context)
+                            DefaultExpression::render(field.ty(), value, Some(&namespace), context)
                                 .map(DefaultExpression::into_expression)
                         })
                         .transpose()?,
                     read: field
                         .read()
-                        .render_with(&mut Reader::new(reader.clone(), context))
+                        .render_with(
+                            &mut Reader::new(reader.clone(), context).qualified(&namespace),
+                        )
                         .map(ReadExpression::into_expression)?,
                     write: field
                         .write()
