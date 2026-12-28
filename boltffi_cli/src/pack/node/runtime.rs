@@ -21,6 +21,14 @@ const MODULES: &[(&str, &str)] = &[
         include_str!("../../../vendor/runtime-node/native.ts"),
     ),
     (
+        "node-ffi-pump.ts",
+        include_str!("../../../vendor/runtime-node/node-ffi-pump.ts"),
+    ),
+    (
+        "node-ffi.ts",
+        include_str!("../../../vendor/runtime-node/node-ffi.ts"),
+    ),
+    (
         "node-modules.d.ts",
         include_str!("../../../vendor/runtime-node/node-modules.d.ts"),
     ),
@@ -47,7 +55,7 @@ const MODULES: &[(&str, &str)] = &[
 ];
 
 /// The modules that only some targets load.
-const LOADERS: &[&str] = &[];
+const LOADERS: &[&str] = &["node-ffi-pump.ts", "node-ffi.ts"];
 
 /// Writes the common runtime modules and the ones in `loaders` to `runtime/` below `directory`.
 pub fn write(directory: &Path, loaders: &[&str]) -> Result<()> {

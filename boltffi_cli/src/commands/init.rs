@@ -142,6 +142,7 @@ fn create_default_config(package_name: &str) -> Config {
             csharp: CSharpConfig::default(),
             c: CConfig::default(),
             ruby: RubyConfig::default(),
+            node_ffi: NodeConfig::default(),
         },
     }
 }

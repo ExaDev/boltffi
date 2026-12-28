@@ -38,6 +38,7 @@ pub struct NodeHost {
     module: ModuleName,
     loader: String,
     library: String,
+    node_ffi: bool,
 }
 
 impl NodeHost {
@@ -53,7 +54,14 @@ impl NodeHost {
             module: ModuleName::parse(module)?,
             loader: loader.into(),
             library: library.into(),
+            node_ffi: false,
         })
+    }
+
+    /// Lets `node:ffi` call the library.
+    pub fn node_ffi(mut self) -> Self {
+        self.node_ffi = true;
+        self
     }
 
     /// Creates the backend target stack for this host.
@@ -71,7 +79,11 @@ impl NodeHost {
     }
 
     fn bridge(&self) -> NodeBridge {
-        NodeBridge::new(self.module.to_string())
+        let bridge = NodeBridge::new(self.module.to_string());
+        match self.node_ffi {
+            true => bridge.node_ffi(),
+            false => bridge,
+        }
     }
 }
 
@@ -221,7 +233,7 @@ mod tests {
 
     fn node(source: &SourceContract) -> String {
         let bindings = lower::<Native>(source).expect("source lowers");
-        let output = NodeHost::new("demo", "loader", "demo")
+        let output = NodeHost::new("demo", "node-ffi", "demo")
             .and_then(NodeHost::into_target)
             .and_then(|target| target.render(&bindings))
             .expect("Node.js module renders");

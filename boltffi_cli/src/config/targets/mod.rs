@@ -52,6 +52,7 @@ pub enum TargetSection {
     CSharp,
     C,
     Ruby,
+    NodeFfi,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -78,6 +79,8 @@ pub struct TargetsConfig {
     pub c: CConfig,
     #[serde(default)]
     pub ruby: RubyConfig,
+    #[serde(default)]
+    pub node_ffi: NodeConfig,
 }
 
 impl TargetsConfig {
@@ -93,6 +96,7 @@ impl TargetsConfig {
             TargetSection::CSharp => &self.csharp.cargo_args,
             TargetSection::C => &self.c.cargo_args,
             TargetSection::Ruby => &self.ruby.cargo_args,
+            TargetSection::NodeFfi => &self.node_ffi.cargo_args,
         }
     }
 }

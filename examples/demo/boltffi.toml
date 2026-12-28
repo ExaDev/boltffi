@@ -73,3 +73,10 @@ output = "../platforms/c/generated"
 [targets.ruby]
 enabled = true
 output = "../platforms/ruby/dist"
+
+[targets.node_ffi]
+enabled = true
+output = "../platforms/node/dist/node-ffi/demo"
+
+[targets.node_ffi.npm]
+package_name = "@boltffi/demo-node-ffi"

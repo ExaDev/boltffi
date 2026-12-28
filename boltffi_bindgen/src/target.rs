@@ -14,6 +14,7 @@ pub enum Target {
     CSharp,
     C,
     Ruby,
+    NodeFfi,
 }
 
 impl Target {
@@ -31,6 +32,7 @@ impl Target {
             Target::CSharp => "csharp",
             Target::C => "c",
             Target::Ruby => "ruby",
+            Target::NodeFfi => "node_ffi",
         }
     }
 }

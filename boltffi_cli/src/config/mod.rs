@@ -820,6 +820,7 @@ impl Config {
             Target::CSharp => self.is_csharp_enabled(),
             Target::C => self.is_c_enabled(),
             Target::Ruby => self.is_ruby_enabled(),
+            Target::NodeFfi => self.targets.node_ffi.enabled,
         }
     }
 
@@ -933,6 +934,7 @@ impl Config {
 
     fn node(&self, node: NodeTarget) -> Option<&NodeConfig> {
         match node.section {
+            TargetSection::NodeFfi => Some(&self.targets.node_ffi),
             _ => None,
         }
     }

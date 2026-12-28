@@ -207,6 +207,8 @@ pub(crate) enum GenerateTargetArg {
     C,
     #[value(help = "Generate experimental Ruby bindings (C extension)")]
     Ruby,
+    #[value(help = "Generate an experimental node:ffi library and its TypeScript module")]
+    NodeFfi,
     #[value(help = "Generate all bindings")]
     All,
 }
@@ -446,6 +448,11 @@ pub(crate) enum PackTargetArg {
         #[arg(long, hide = true)]
         no_build: bool,
     },
+    #[command(
+        about = "Build + package a library for node:ffi as an npm package (experimental)",
+        long_about = "Build + package a library for node:ffi as an npm package.\n\nOutputs:\n  - npm package: {targets.node_ffi.output}\n  - Library: native/<platform>-<arch>/<library>.<so|dylib|dll> in the package, one per host target\n\nThe package runs on Node.js 26.9 and later, and on 26.1 and later with --experimental-ffi.\n"
+    )]
+    NodeFfi(PackNodeArg),
 }
 
 #[derive(clap::Args)]
@@ -582,6 +589,7 @@ pub(crate) fn execute_command(
                         GenerateTargetArg::Csharp => GenerateTarget::CSharp,
                         GenerateTargetArg::C => GenerateTarget::C,
                         GenerateTargetArg::Ruby => GenerateTarget::Ruby,
+                        GenerateTargetArg::NodeFfi => GenerateTarget::Node(NodeTarget::NODE_FFI),
                         GenerateTargetArg::All => GenerateTarget::All,
                     })
                     .unwrap_or(GenerateTarget::All),
@@ -795,6 +803,13 @@ pub(crate) fn execute_command(
                     experimental,
                     allow_external_path_dependencies,
                 }),
+                PackTargetArg::NodeFfi(arguments) => node_command(
+                    NodeTarget::NODE_FFI,
+                    arguments,
+                    regenerate,
+                    deny_skipped,
+                    cargo_args,
+                ),
             };
             run_pack(&config, command, reporter)
         }

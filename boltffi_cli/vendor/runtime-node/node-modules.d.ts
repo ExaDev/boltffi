@@ -14,7 +14,26 @@ declare module "node:process" {
     readonly arch: string;
     readonly version: string;
     readonly report?: { getReport(): object };
+    /** Absent before Node.js 22.3. */
+    getBuiltinModule?(name: string): object | undefined;
+    on(event: "exit", listener: () => void): this;
   }
   const process: Process;
   export default process;
 }
+
+declare module "node:worker_threads" {
+  export class Worker {
+    constructor(module: URL, options: { workerData: unknown; execArgv: readonly string[] });
+    on(event: "message", listener: () => void): this;
+    ref(): void;
+    unref(): void;
+  }
+  interface MessagePort {
+    postMessage(message: unknown): void;
+  }
+  export const parentPort: MessagePort | null;
+  export const workerData: unknown;
+}
+
+declare function setImmediate(callback: () => void): { unref(): void };

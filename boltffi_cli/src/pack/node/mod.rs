@@ -39,16 +39,33 @@ pub(crate) struct NodeTarget {
     loader: &'static str,
     /// The runtime modules this target needs besides the common ones.
     runtime: &'static [&'static str],
+    /// Whether `node:ffi` can call the library.
+    node_ffi: bool,
     /// The Node.js versions the package runs on.
     engines: &'static str,
 }
 
 impl NodeTarget {
-    pub(crate) const ALL: &'static [Self] = &[];
+    /// A shared library, which Node.js calls through `node:ffi`.
+    pub(crate) const NODE_FFI: Self = Self {
+        target: Target::NodeFfi,
+        section: TargetSection::NodeFfi,
+        command: "node-ffi",
+        loader: "node-ffi",
+        runtime: &["node-ffi.ts", "node-ffi-pump.ts"],
+        node_ffi: true,
+        engines: ">=26.1",
+    };
+
+    pub(crate) const ALL: &'static [Self] = &[Self::NODE_FFI];
 
     fn host(self, config: &Config, artifact_name: &str) -> Result<NodeHost> {
-        NodeHost::new(config.node_module_name(self), self.loader, artifact_name)
-            .map_err(|error| self.error(error))
+        let host = NodeHost::new(config.node_module_name(self), self.loader, artifact_name)
+            .map_err(|error| self.error(error))?;
+        Ok(match self.node_ffi {
+            true => host.node_ffi(),
+            false => host,
+        })
     }
 
     fn error(self, error: impl std::fmt::Display) -> CliError {
