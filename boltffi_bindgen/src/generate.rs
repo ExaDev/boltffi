@@ -16,6 +16,7 @@ use boltffi_backend::target::{
     kotlin::{
         KotlinApiStyle, KotlinDesktopLoader, KotlinFactoryStyle, KotlinHost, KotlinTimeTypes,
     },
+    node::NodeHost,
     python::PythonCExtHost,
     ruby::RubyCExtHost,
     swift::SwiftHost,
@@ -93,6 +94,7 @@ pub struct Generation {
     typescript_module: Option<String>,
     typescript_runtime_package: Option<String>,
     dart_web_module: Option<String>,
+    node_host: Option<NodeHost>,
 }
 
 impl Generation {
@@ -150,6 +152,7 @@ impl Generation {
             typescript_module: None,
             typescript_runtime_package: None,
             dart_web_module: None,
+            node_host: None,
         }
     }
 
@@ -459,6 +462,12 @@ impl Generation {
         self
     }
 
+    /// Sets the Node.js host that renders a Node.js target.
+    pub fn node_host(mut self, host: NodeHost) -> Self {
+        self.node_host = Some(host);
+        self
+    }
+
     #[allow(missing_docs)]
     pub fn dart_web_module(mut self, module: impl Into<String>) -> Self {
         self.dart_web_module = Some(module.into());
@@ -646,6 +655,21 @@ impl Generation {
             .into_target(bindings)
             .map_err(GenerationError::Render)?;
         self.render_backend(&target, bindings)
+    }
+
+    fn render_node_bindings(
+        &self,
+        target: Target,
+        bindings: &Bindings<Native>,
+    ) -> Result<GeneratedOutput, GenerationError> {
+        let host = self
+            .node_host
+            .clone()
+            .ok_or(GenerationError::UnsupportedTarget { target })?;
+        self.render_backend(
+            &host.into_target().map_err(GenerationError::Render)?,
+            bindings,
+        )
     }
 
     fn render_kmp_bindings(

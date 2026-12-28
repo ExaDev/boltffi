@@ -4,8 +4,9 @@ use crate::cli::Result;
 use crate::config::{
     AndroidConfig, AndroidLinkConfig, AndroidPackConfig, AppleConfig, CConfig, CSharpConfig,
     CargoConfig, Config, DartConfig, DartWebConfig, DebugSymbolsConfig, ErrorStyle, HeaderConfig,
-    JavaConfig, KotlinConfig, KotlinFactoryStyle, KotlinMultiplatformConfig, PackageConfig,
-    PythonConfig, RubyConfig, SpmConfig, SwiftConfig, TargetsConfig, WasmConfig, XcframeworkConfig,
+    JavaConfig, KotlinConfig, KotlinFactoryStyle, KotlinMultiplatformConfig, NodeConfig,
+    PackageConfig, PythonConfig, RubyConfig, SpmConfig, SwiftConfig, TargetsConfig, WasmConfig,
+    XcframeworkConfig,
 };
 
 pub struct InitOptions {

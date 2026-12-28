@@ -1,4 +1,5 @@
 use crate::config::SpmLayout;
+use crate::pack::node::NodeTarget;
 use crate::target::Architecture;
 
 pub enum PackCommand {
@@ -14,6 +15,7 @@ pub enum PackCommand {
     CSharp(PackCSharpOptions),
     C(PackCOptions),
     Ruby(PackRubyOptions),
+    Node(NodeTarget, PackNodeOptions),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,4 +100,9 @@ pub struct PackRubyOptions {
     pub execution: PackExecutionOptions,
     pub experimental: bool,
     pub allow_external_path_dependencies: bool,
+}
+
+pub struct PackNodeOptions {
+    pub execution: PackExecutionOptions,
+    pub experimental: bool,
 }

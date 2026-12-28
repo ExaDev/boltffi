@@ -7,6 +7,7 @@ pub mod dart_web;
 pub mod java;
 pub mod kmp;
 pub mod kotlin;
+pub mod node;
 pub mod python;
 pub mod ruby;
 pub mod wasm;
@@ -29,6 +30,7 @@ pub use kotlin::{
     AndroidConfig, AndroidLinkConfig, AndroidPackConfig, KotlinApiStyle, KotlinConfig,
     KotlinDesktopLoader, KotlinFactoryStyle, KotlinTimeTypes,
 };
+pub use node::{NodeConfig, NodeNpmConfig};
 pub use python::PythonConfig;
 #[cfg(test)]
 pub use python::PythonWheelConfig;

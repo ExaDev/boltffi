@@ -9,6 +9,7 @@ use boltffi_bindgen::target::Target;
 use serde::{Deserialize, Serialize};
 
 use crate::cargo::{Cargo, CargoMetadataPackage};
+use crate::pack::node::NodeTarget;
 use crate::target::{Architecture, CSharpRuntimeIdentifier, JavaHostTarget, Platform, RustTarget};
 
 pub mod cargo;
@@ -23,9 +24,9 @@ pub use targets::{
     AndroidConfig, AndroidLinkConfig, AndroidPackConfig, AppleConfig, CConfig, CSharpConfig,
     DartConfig, DartWebConfig, HeaderConfig, JavaConfig, KotlinApiStyle, KotlinConfig,
     KotlinDesktopLoader, KotlinFactoryStyle, KotlinMultiplatformConfig, KotlinTimeTypes,
-    PythonConfig, RubyConfig, SpmConfig, SpmDistribution, SpmLayout, SwiftConfig, TargetSection,
-    TargetsConfig, WasmConfig, WasmNpmTarget, WasmOptimizeLevel, WasmOptimizeOnMissing,
-    WasmProfile, XcframeworkConfig,
+    NodeConfig, NodeNpmConfig, PythonConfig, RubyConfig, SpmConfig, SpmDistribution, SpmLayout,
+    SwiftConfig, TargetSection, TargetsConfig, WasmConfig, WasmNpmTarget, WasmOptimizeLevel,
+    WasmOptimizeOnMissing, WasmProfile, XcframeworkConfig,
 };
 #[cfg(test)]
 pub use targets::{CSharpNugetConfig, JavaJvmConfig, PythonWheelConfig};
@@ -928,6 +929,39 @@ impl Config {
 
     pub fn java_jvm_host_targets(&self) -> std::result::Result<Vec<JavaHostTarget>, String> {
         JavaHostTarget::resolve_requested(self.java_jvm_requested_host_targets())
+    }
+
+    fn node(&self, node: NodeTarget) -> Option<&NodeConfig> {
+        match node.section {
+            _ => None,
+        }
+    }
+
+    pub fn node_output(&self, node: NodeTarget) -> PathBuf {
+        self.node(node)
+            .and_then(|config| config.output.clone())
+            .unwrap_or_else(|| PathBuf::from("dist").join(node.command))
+    }
+
+    pub fn node_module_name(&self, node: NodeTarget) -> String {
+        self.node(node)
+            .and_then(|config| config.module_name.clone())
+            .unwrap_or_else(|| normalize_module_name(&self.package.name))
+    }
+
+    pub fn node_npm(&self, node: NodeTarget) -> Option<&NodeNpmConfig> {
+        self.node(node).map(|config| &config.npm)
+    }
+
+    pub fn node_host_targets(
+        &self,
+        node: NodeTarget,
+    ) -> std::result::Result<Vec<JavaHostTarget>, String> {
+        let requested = self
+            .node(node)
+            .and_then(|config| config.host_targets.as_deref())
+            .unwrap_or(JavaHostTarget::DEFAULTS);
+        JavaHostTarget::resolve_requested(requested)
     }
 
     pub fn java_android_output(&self) -> PathBuf {

@@ -1,0 +1,1631 @@
+import { WireReader, WireWriter, readUtf8, utf8ByteCount, writeUtf8 } from "./wire.js";
+import type { WasmWireWriterAllocator } from "./wire.js";
+import { StreamPollManager } from "./stream.js";
+import type { WasmBindgenModule } from "./wasm-bindgen.js";
+
+const EMPTY_BUFFER = new ArrayBuffer(0);
+
+/**
+ * Widens bytes to booleans.
+ *
+ * `Array.from` with a mapper walks the TypedArray through the iterator
+ * protocol, which costs an order of magnitude more than indexing it.
+ */
+function toBoolArray(bytes: Uint8Array): boolean[] {
+  const result = new Array<boolean>(bytes.length);
+  for (let index = 0; index < bytes.length; index++) {
+    result[index] = bytes[index] !== 0;
+  }
+  return result;
+}
+
+const FFI_BUF_DESCRIPTOR_SIZE = 16;
+/** An `FfiSpan` in wasm32 linear memory: a `u32` pointer and a `u32` byte length. */
+const FFI_SPAN_SIZE = 8;
+/** An `FfiWriteback`: the span Rust reads, then the buffer it writes back. */
+const FFI_WRITEBACK_SIZE = FFI_SPAN_SIZE + FFI_BUF_DESCRIPTOR_SIZE;
+/** Room for the spans and writebacks of every call in progress at once. */
+const LENT_STACK_SIZE = 64 * 1024;
+const RETURN_AREA_SIZE = 16 * 1024;
+const RETURN_ALIGNMENT = 8;
+/** The alignment `boltffi_wasm_alloc` allocates with. */
+const WASM_ALLOC_ALIGNMENT = 8;
+const FFI_STATUS_SIZE = 4;
+const OPTION_F64_NONE = 0xffff_ffff_ffff_ffffn;
+const OPTION_F64_NAN = 0x7ff8_0000_0000_0000n;
+const MIN_WRITER_CAPACITY = 64;
+const MAX_WRITERS_PER_CAPACITY = 32;
+
+const enum FfiOutcome {
+  Succeeded = 0,
+  Failed = 1,
+  Rejected = 2,
+}
+
+const enum OptionalPrimitive {
+  Bool,
+  I8,
+  U8,
+  I16,
+  U16,
+  I32,
+  U32,
+  I64,
+  U64,
+  F32,
+  F64,
+}
+
+export const enum WasmPollStatus {
+  Pending = 0,
+  Ready = 1,
+  Cancelled = -1,
+  Panicked = -2,
+}
+
+export class BoltFFIPanicError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BoltFFIPanicError";
+  }
+}
+
+export class BoltFFICancelledError extends Error {
+  constructor() {
+    super("Future was cancelled");
+    this.name = "BoltFFICancelledError";
+  }
+}
+
+interface PendingFuture {
+  resolve: (handle: number) => void;
+  reject: (error: Error) => void;
+  pollSync: (handle: number) => number;
+  panicMessage: (returned: number, handle: number) => void;
+  free: (handle: number) => void;
+  cancel: (handle: number) => void;
+}
+
+export class AsyncFutureManager {
+  private pendingFutures = new Map<number, PendingFuture>();
+  private cancelIds = new Map<number, number>();
+  private wokenHandles = new Set<number>();
+  private drainScheduled = false;
+  private failure: Error | undefined;
+  private _module: BoltFFIModule | null = null;
+
+  setModule(module: BoltFFIModule): void {
+    this._module = module;
+  }
+
+  wake(handle: number): void {
+    if (this.failure) return;
+    this.wokenHandles.add(handle);
+    if (!this.drainScheduled) {
+      this.drainScheduled = true;
+      queueMicrotask(() => this.drainWakes());
+    }
+  }
+
+  private drainWakes(): void {
+    this.drainScheduled = false;
+    const batch = [...this.wokenHandles];
+    this.wokenHandles.clear();
+    for (const handle of batch) {
+      this.repollHandle(handle);
+    }
+  }
+
+  private repollHandle(handle: number): void {
+    const entry = this.pendingFutures.get(handle);
+    if (!entry) return;
+
+    try {
+      const status = entry.pollSync(handle);
+      if (this.failure) return;
+      if (status === WasmPollStatus.Ready) {
+        this.pendingFutures.delete(handle);
+        entry.resolve(handle);
+      } else if (status < 0) {
+        const error = this.extractAsyncError(handle, status, entry.panicMessage, entry.free);
+        this.pendingFutures.delete(handle);
+        entry.reject(error);
+      }
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  // Cancelling only marks the future's state, so this forces a repoll --
+  // deferred rather than immediate, since `cancel` can fire synchronously
+  // from within a Rust future's own poll (e.g. a callback that aborts its
+  // own signal), and repolling right here would reenter it mid-poll.
+  private cancel(handle: number): void {
+    const entry = this.pendingFutures.get(handle);
+    if (!entry) return;
+    try {
+      entry.cancel(handle);
+      if (!this.failure) queueMicrotask(() => this.repollHandle(handle));
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  // Lower-level counterpart to `options.signal` for callers that can pass a
+  // plain int but not cheaply build a real AbortController (dart-web / KMP).
+  // `callId` must be unique among in-flight calls: reusing an id while the
+  // first call is still pending overwrites the mapping, and settling either
+  // call removes the key for both. Prefer an autoincrement or thread-local
+  // counter when the id is produced by another language's codegen.
+  cancelById(callId: number): void {
+    const handle = this.cancelIds.get(callId);
+    if (handle === undefined) return;
+    this.cancel(handle);
+  }
+
+  private extractAsyncError(
+    handle: number,
+    status: number,
+    panicMessage: (returned: number, handle: number) => void,
+    free: (handle: number) => void
+  ): Error {
+    if (status === WasmPollStatus.Panicked && this._module) {
+      const module = this._module;
+      const returned = module.reserveReturn(FFI_BUF_DESCRIPTOR_SIZE);
+      let message: string;
+      try {
+        panicMessage(returned, handle);
+        message = module.takeBuffer(returned).readString();
+      } finally {
+        module.releaseReturn(returned);
+      }
+      free(handle);
+      return new BoltFFIPanicError(message);
+    }
+    free(handle);
+    if (status === WasmPollStatus.Cancelled) {
+      return new BoltFFICancelledError();
+    }
+    return new Error(`Unknown poll status: ${status}`);
+  }
+
+  pollAsync(
+    handle: number,
+    pollSync: (handle: number) => number,
+    panicMessage: (returned: number, handle: number) => void,
+    free: (handle: number) => void,
+    cancel: (handle: number) => void,
+    signal?: AbortSignal,
+    cancelId?: number
+  ): Promise<number> {
+    if (this.failure) return Promise.reject(this.failure);
+    try {
+      // Poll before registering. An async fn that never yields — the common
+      // case, and the whole of `async_add` — was paying a Map insert, a Map
+      // delete, a five-field entry object and a `new Promise` executor to
+      // discover on the very next line that it was already done. `wake()` only
+      // adds to a set and queues a microtask, so a wake raised from inside
+      // `pollSync` cannot observe the window where the entry is absent.
+      const status = pollSync(handle);
+      if (this.failure) return Promise.reject(this.failure);
+      if (status === WasmPollStatus.Ready) {
+        return Promise.resolve(handle);
+      }
+      if (status < 0) {
+        return Promise.reject(
+          this.extractAsyncError(handle, status, panicMessage, free)
+        );
+      }
+      // The signal may have aborted before this poll returned, or reentrantly
+      // during it -- AbortSignal never replays a past event, so a listener
+      // registered only below would miss it and leave the future running.
+      if (signal?.aborted) {
+        cancel(handle);
+        if (this.failure) return Promise.reject(this.failure);
+        const cancelledStatus = pollSync(handle);
+        if (this.failure) return Promise.reject(this.failure);
+        return Promise.reject(
+          this.extractAsyncError(handle, cancelledStatus, panicMessage, free)
+        );
+      }
+    } catch (error) {
+      return Promise.reject(this.fail(error));
+    }
+    return new Promise((resolve, reject) => {
+      // Most suspended calls never cancel. Skip the three extra closures and
+      // the abort listener setup unless the caller asked for cancellation.
+      const wantsCancel = signal !== undefined || cancelId !== undefined;
+      if (!wantsCancel) {
+        this.pendingFutures.set(handle, {
+          resolve,
+          reject,
+          pollSync,
+          panicMessage,
+          free,
+          cancel,
+        });
+        return;
+      }
+
+      let onAbort: (() => void) | undefined;
+      if (signal) {
+        onAbort = () => this.cancel(handle);
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      if (cancelId !== undefined) {
+        this.cancelIds.set(cancelId, handle);
+      }
+      // Detach on settle: a signal shared across many calls would otherwise
+      // accumulate one dead listener per finished call, and a stale cancelId
+      // could reach a different, unrelated call once `handle` is recycled.
+      const detach = (): void => {
+        if (onAbort) signal!.removeEventListener("abort", onAbort);
+        if (cancelId !== undefined) this.cancelIds.delete(cancelId);
+      };
+      this.pendingFutures.set(handle, {
+        resolve: (h) => {
+          detach();
+          resolve(h);
+        },
+        reject: (error) => {
+          detach();
+          reject(error);
+        },
+        pollSync,
+        panicMessage,
+        free,
+        cancel,
+      });
+    });
+  }
+
+  private fail(reason: unknown): Error {
+    if (this.failure) return this.failure;
+    const error = reason instanceof Error ? reason : new Error(String(reason));
+    this.failure = error;
+    this.pendingFutures.forEach((entry) => entry.reject(error));
+    this.pendingFutures.clear();
+    this.cancelIds.clear();
+    this.wokenHandles.clear();
+    return error;
+  }
+}
+
+// 3: byte buffers returned from an exported callable cross unframed. Checked
+// at instantiation, so a mismatched artifact fails there instead of handing
+// back a payload with the old length prefix still on the front.
+export const WASM_ABI_VERSION = 4;
+
+export interface BoltFFIExports {
+  memory: WebAssembly.Memory;
+  boltffi_wasm_abi_version: () => number;
+  boltffi_wasm_alloc: (size: number) => number;
+  boltffi_wasm_free: (ptr: number, size: number) => void;
+  boltffi_wasm_free_buf: (ptr: number, size: number, align: number) => void;
+  boltffi_wasm_realloc: (ptr: number, oldSize: number, newSize: number) => number;
+  boltffi_wasm_free_string_return: (ptr: number, len: number) => void;
+  boltffi_wasm_alloc_owned_bytes: (len: number) => number;
+  boltffi_wasm_return_slot_addr: () => number;
+  [key: string]: WebAssembly.ExportValue;
+}
+
+export interface StringAlloc {
+  ptr: number;
+  len: number;
+}
+
+export interface PrimitiveBufferAlloc {
+  ptr: number;
+  len: number;
+  allocationSize: number;
+}
+
+export type PrimitiveBufferElementType =
+  | "bool"
+  | "i8"
+  | "u8"
+  | "i16"
+  | "u16"
+  | "i32"
+  | "u32"
+  | "i64"
+  | "u64"
+  | "isize"
+  | "usize"
+  | "f32"
+  | "f64";
+
+export type WriterAlloc = WireWriter;
+
+export class BoltFFIModule {
+  readonly exports: BoltFFIExports;
+  readonly asyncManager: AsyncFutureManager;
+  readonly streamManager: StreamPollManager;
+  private _memory: WebAssembly.Memory;
+  /** Lent out by `readBuffer`, one read at a time. */
+  private readonly borrowedReader = new WireReader(EMPTY_BUFFER, 0, true, 0);
+  private borrowedReaderInUse = false;
+  private _encoder: TextEncoder;
+  private _writerPool: Map<number, WriterAlloc[]>;
+  private _views;
+  private _optionF64Storage = new ArrayBuffer(8);
+  private _optionF64Bits = new BigUint64Array(this._optionF64Storage);
+  private _optionF64Values = new Float64Array(this._optionF64Storage);
+  private _returnSlotAddr: number = 0;
+  /** Where structs returned through a pointer are written, one region per call in flight. */
+  private _returnArea = 0;
+  private _returnTop = 0;
+  private _regionAllocator: WasmWireWriterAllocator | null = null;
+  private _lentStack = 0;
+  private _lentTop = 0;
+
+  constructor(
+    instance: WebAssembly.Instance,
+    asyncManager: AsyncFutureManager,
+    streamManager: StreamPollManager
+  ) {
+    this.exports = instance.exports as BoltFFIExports;
+    this._memory = this.exports.memory;
+    this._views = BoltFFIModule.memoryViews(this._memory.buffer);
+    this._encoder = new TextEncoder();
+    this._writerPool = new Map();
+    this.asyncManager = asyncManager;
+    this.streamManager = streamManager;
+    asyncManager.setModule(this);
+    this._returnSlotAddr = this.exports.boltffi_wasm_return_slot_addr();
+  }
+
+  /**
+   * Reserves memory for a struct a call returns.
+   *
+   * A wasm32 export that returns a struct writes it through a pointer it
+   * takes as its first argument. That call can reach back into JavaScript and
+   * make another, so each reservation sits above the ones still being read
+   * and `releaseReturn` gives it back.
+   */
+  reserveReturn(size: number): number {
+    if (this._returnArea === 0) {
+      this.allocateReturnArea();
+    }
+    const pointer = this._returnTop;
+    const end = pointer + ((size + RETURN_ALIGNMENT - 1) & ~(RETURN_ALIGNMENT - 1));
+    if (end > this._returnArea + RETURN_AREA_SIZE) {
+      throw new Error("BoltFFI return area exhausted");
+    }
+    this._returnTop = end;
+    return pointer;
+  }
+
+  /** Gives back the memory reserved at `pointer` and every reservation made after it. */
+  releaseReturn(pointer: number): void {
+    this._returnTop = pointer;
+  }
+
+  private allocateReturnArea(): void {
+    const area = this.exports.boltffi_wasm_alloc(RETURN_AREA_SIZE);
+    if (area === 0) {
+      throw new Error("Failed to allocate the return area");
+    }
+    this._returnArea = area;
+    this._returnTop = (area + RETURN_ALIGNMENT - 1) & ~(RETURN_ALIGNMENT - 1);
+  }
+
+  /**
+   * Whether the fallible result at `at` holds an error rather than a success.
+   *
+   * Throws when the call rejected one of its arguments before it ran.
+   */
+  failed(at: number): boolean {
+    const outcome = this.views().bytes[at];
+    if (outcome === FfiOutcome.Succeeded) return false;
+    if (outcome === FfiOutcome.Failed) return true;
+    if (outcome === FfiOutcome.Rejected) throw new Error("invalid argument");
+    throw new Error(`Unknown fallible outcome ${outcome}`);
+  }
+
+  /**
+   * Marks the fallible result a callback hands back at `at` as a success.
+   *
+   * Rust takes the error buffer whatever the outcome, so the one at `error`
+   * is left empty rather than unwritten.
+   */
+  returnSuccess(at: number, error: number): void {
+    this.views().bytes[at] = FfiOutcome.Succeeded;
+    this.writeBufDescriptor(error, 0, 0, 0, 1);
+  }
+
+  /** Marks the fallible result a callback hands back at `at` as a failure. */
+  returnFailure(at: number): void {
+    this.views().bytes[at] = FfiOutcome.Failed;
+  }
+
+  /**
+   * Hands Rust the bytes `writer` holds as the buffer a callback returns
+   * through `at`. The writer came from `allocWriter`, so Rust frees it.
+   */
+  returnBuffer(at: number, writer: WriterAlloc): void {
+    this.writeBufDescriptor(at, writer.ptr, writer.len, writer.capacity, WASM_ALLOC_ALIGNMENT);
+  }
+
+  /** As `returnBuffer`, for a writer from `allocOwnedWriter`. */
+  returnOwnedBuffer(at: number, writer: WriterAlloc): void {
+    this.writeBufDescriptor(at, writer.ptr, writer.len, writer.capacity, 1);
+  }
+
+  /** As `returnBuffer`, for a string from `allocOwnedString`. */
+  returnOwnedString(at: number, allocation: StringAlloc): void {
+    this.writeBufDescriptor(at, allocation.ptr, allocation.len, allocation.len, 1);
+  }
+
+  /** As `returnBuffer`, for elements from one of the `alloc*Array` methods. */
+  returnPrimitiveBuffer(at: number, allocation: PrimitiveBufferAlloc): void {
+    this.writeBufDescriptor(
+      at,
+      allocation.ptr,
+      allocation.allocationSize,
+      allocation.allocationSize,
+      WASM_ALLOC_ALIGNMENT
+    );
+  }
+
+  readerAt(pointer: number): WireReader {
+    return new WireReader(this._memory.buffer, pointer);
+  }
+
+  completeAsync<T>(complete: (statusPtr: number) => T): T {
+    const statusPtr = this.allocStatus();
+    try {
+      const result = complete(statusPtr);
+      this.checkStatus(this.readStatus(statusPtr));
+      return result;
+    } finally {
+      this.freeStatus(statusPtr);
+    }
+  }
+
+  private allocStatus(): number {
+    const ptr = this.exports.boltffi_wasm_alloc(FFI_STATUS_SIZE);
+    if (ptr === 0) {
+      throw new Error("Failed to allocate memory for status");
+    }
+    this.views().data.setInt32(ptr, 0, true);
+    return ptr;
+  }
+
+  private readStatus(ptr: number): number {
+    return this.views().data.getInt32(ptr, true);
+  }
+
+  private freeStatus(ptr: number): void {
+    if (ptr !== 0) {
+      this.exports.boltffi_wasm_free(ptr, FFI_STATUS_SIZE);
+    }
+  }
+
+  checkStatus(status: number): void {
+    if (status === 0) {
+      return;
+    }
+    if (status === 3) {
+      throw new Error("invalid argument");
+    }
+    if (status === 4) {
+      throw new BoltFFICancelledError();
+    }
+    throw new Error(`FFI failed in async completion with code ${status}`);
+  }
+
+  private static memoryViews(buffer: ArrayBuffer) {
+    const bytes = new Uint8Array(buffer);
+    return {
+      buffer,
+      bytes,
+      probe: buffer instanceof ArrayBuffer ? bytes : null,
+      data: new DataView(buffer),
+      i8: new Int8Array(buffer),
+      i16: new Int16Array(buffer),
+      u16: new Uint16Array(buffer),
+      i32: new Int32Array(buffer),
+      u32: new Uint32Array(buffer),
+      i64: new BigInt64Array(buffer),
+      u64: new BigUint64Array(buffer),
+      f32: new Float32Array(buffer),
+      f64: new Float64Array(buffer),
+    };
+  }
+
+  private views() {
+    const cached = this._views;
+    if (cached.probe?.byteLength) return cached;
+    const buffer = this._memory.buffer;
+    if (buffer !== cached.buffer) {
+      this._views = BoltFFIModule.memoryViews(buffer);
+    }
+    return this._views;
+  }
+
+  allocString(value: string): StringAlloc {
+    const encoded = this._encoder.encode(value);
+    const ptr = this.exports.boltffi_wasm_alloc(encoded.length);
+    if (ptr === 0 && encoded.length > 0) {
+      throw new Error("Failed to allocate memory for string");
+    }
+    this.views().bytes.set(encoded, ptr);
+    return { ptr, len: encoded.length };
+  }
+
+  allocOwnedBytes(value: Uint8Array): StringAlloc {
+    const ptr = this.exports.boltffi_wasm_alloc_owned_bytes(value.length);
+    if (ptr === 0 && value.length > 0) {
+      throw new Error("Failed to allocate owned bytes");
+    }
+    this.views().bytes.set(value, ptr);
+    return { ptr, len: value.length };
+  }
+
+  allocOwnedString(value: string): StringAlloc {
+    const len = utf8ByteCount(value);
+    const ptr = this.exports.boltffi_wasm_alloc_owned_bytes(len);
+    if (ptr === 0 && len > 0) {
+      throw new Error("Failed to allocate owned string");
+    }
+    const bytes = new Uint8Array(this._memory.buffer, ptr, len);
+    writeUtf8(value, bytes);
+    return { ptr, len };
+  }
+
+  allocOwnedWireString(value: string): StringAlloc {
+    const encoded = this._encoder.encode(value);
+    const allocation = this.allocOwnedBytes(new Uint8Array(4 + encoded.length));
+    this.views().data.setUint32(allocation.ptr, encoded.length, true);
+    this.views().bytes.set(encoded, allocation.ptr + 4);
+    return allocation;
+  }
+
+  allocWireString(value: string): StringAlloc {
+    const byteLength = utf8ByteCount(value);
+    const len = 4 + byteLength;
+    const ptr = this.exports.boltffi_wasm_alloc(len);
+    if (ptr === 0) {
+      throw new Error("Failed to allocate memory for wire string");
+    }
+    writeUtf8(value, new Uint8Array(this._memory.buffer, ptr + 4, byteLength));
+    this.views().data.setUint32(ptr, byteLength, true);
+    return { ptr, len };
+  }
+
+  allocWireBytes(value: Uint8Array): StringAlloc {
+    const len = 4 + value.length;
+    const ptr = this.exports.boltffi_wasm_alloc(len);
+    if (ptr === 0) {
+      throw new Error("Failed to allocate memory for wire value");
+    }
+    this.views().data.setUint32(ptr, value.length, true);
+    this.views().bytes.set(value, ptr + 4);
+    return { ptr, len };
+  }
+
+  freeAlloc(alloc: StringAlloc): void {
+    if (alloc.ptr !== 0 && alloc.len !== 0) {
+      this.exports.boltffi_wasm_free(alloc.ptr, alloc.len);
+    }
+  }
+
+  allocBytes(value: Uint8Array): StringAlloc {
+    const ptr = this.exports.boltffi_wasm_alloc(value.length);
+    if (ptr === 0 && value.length > 0) {
+      throw new Error("Failed to allocate memory for bytes");
+    }
+    this.views().bytes.set(value, ptr);
+    return { ptr, len: value.length };
+  }
+
+  allocStreamBuffer(itemCapacity: number, itemSize: number): StringAlloc {
+    const len = itemCapacity * itemSize;
+    const ptr = this.exports.boltffi_wasm_alloc(len);
+    if (ptr === 0 && len > 0) {
+      throw new Error("Failed to allocate stream buffer");
+    }
+    return { ptr, len };
+  }
+
+  allocI8Array(value: Int8Array | readonly number[]): PrimitiveBufferAlloc {
+    const len = value.length;
+    const byteLen = len;
+    const ptr = this.exports.boltffi_wasm_alloc(byteLen);
+    new Int8Array(this._memory.buffer, ptr, len).set(value);
+    return { ptr, len, allocationSize: byteLen };
+  }
+
+  borrowBoolArray(ptr: number, len: number): boolean[] {
+    return toBoolArray(this.views().bytes.subarray(ptr, ptr + len));
+  }
+
+  /** Lends a `&[u8]` / `&mut [u8]` parameter buffer without copying it. */
+  borrowU8Array(ptr: number, len: number): Uint8Array {
+    return this.views().bytes.subarray(ptr, ptr + len);
+  }
+
+  borrowI8Array(ptr: number, len: number): Int8Array {
+    return this.views().i8.subarray(ptr, ptr + len);
+  }
+
+  borrowI16Array(ptr: number, len: number): Int16Array {
+    return this.views().i16.subarray(ptr >>> 1, (ptr >>> 1) + len);
+  }
+
+  borrowU16Array(ptr: number, len: number): Uint16Array {
+    return this.views().u16.subarray(ptr >>> 1, (ptr >>> 1) + len);
+  }
+
+  borrowI32Array(ptr: number, len: number): Int32Array {
+    return this.views().i32.subarray(ptr >>> 2, (ptr >>> 2) + len);
+  }
+
+  borrowU32Array(ptr: number, len: number): Uint32Array {
+    return this.views().u32.subarray(ptr >>> 2, (ptr >>> 2) + len);
+  }
+
+  borrowI64Array(ptr: number, len: number): BigInt64Array {
+    return this.views().i64.subarray(ptr >>> 3, (ptr >>> 3) + len);
+  }
+
+  borrowU64Array(ptr: number, len: number): BigUint64Array {
+    return this.views().u64.subarray(ptr >>> 3, (ptr >>> 3) + len);
+  }
+
+  borrowF32Array(ptr: number, len: number): Float32Array {
+    return this.views().f32.subarray(ptr >>> 2, (ptr >>> 2) + len);
+  }
+
+  borrowF64Array(ptr: number, len: number): Float64Array {
+    return this.views().f64.subarray(ptr >>> 3, (ptr >>> 3) + len);
+  }
+
+  allocU8Array(value: Uint8Array | readonly number[]): PrimitiveBufferAlloc {
+    const len = value.length;
+    const ptr = this.exports.boltffi_wasm_alloc(len);
+    // A failed allocation returns zero, and copying there would write the
+    // payload over the start of linear memory and then hand the callee a
+    // pointer it reads as empty. Neither is recoverable, and neither is loud.
+    if (ptr === 0 && len > 0) {
+      throw new Error("Failed to allocate memory for a byte-slice parameter");
+    }
+    this.views().bytes.set(value, ptr);
+    return { ptr, len, allocationSize: len };
+  }
+
+  allocI16Array(value: Int16Array | readonly number[]): PrimitiveBufferAlloc {
+    const len = value.length;
+    const byteLen = len << 1;
+    const ptr = this.exports.boltffi_wasm_alloc(byteLen);
+    this.views().i16.set(value, ptr >>> 1);
+    return { ptr, len, allocationSize: byteLen };
+  }
+
+  allocU16Array(value: Uint16Array | readonly number[]): PrimitiveBufferAlloc {
+    const len = value.length;
+    const byteLen = len << 1;
+    const ptr = this.exports.boltffi_wasm_alloc(byteLen);
+    this.views().u16.set(value, ptr >>> 1);
+    return { ptr, len, allocationSize: byteLen };
+  }
+
+  allocI32Array(value: Int32Array | readonly number[]): PrimitiveBufferAlloc {
+    const len = value.length;
+    const byteLen = len << 2;
+    const ptr = this.exports.boltffi_wasm_alloc(byteLen);
+    this.views().i32.set(value, ptr >>> 2);
+    return { ptr, len, allocationSize: byteLen };
+  }
+
+  allocU32Array(value: Uint32Array | readonly number[]): PrimitiveBufferAlloc {
+    const len = value.length;
+    const byteLen = len << 2;
+    const ptr = this.exports.boltffi_wasm_alloc(byteLen);
+    this.views().u32.set(value, ptr >>> 2);
+    return { ptr, len, allocationSize: byteLen };
+  }
+
+  allocI64Array(value: BigInt64Array | readonly bigint[]): PrimitiveBufferAlloc {
+    const len = value.length;
+    const byteLen = len << 3;
+    const ptr = this.exports.boltffi_wasm_alloc(byteLen);
+    this.views().i64.set(value, ptr >>> 3);
+    return { ptr, len, allocationSize: byteLen };
+  }
+
+  allocU64Array(value: BigUint64Array | readonly bigint[]): PrimitiveBufferAlloc {
+    const len = value.length;
+    const byteLen = len << 3;
+    const ptr = this.exports.boltffi_wasm_alloc(byteLen);
+    this.views().u64.set(value, ptr >>> 3);
+    return { ptr, len, allocationSize: byteLen };
+  }
+
+  allocF32Array(value: Float32Array | readonly number[]): PrimitiveBufferAlloc {
+    const len = value.length;
+    const byteLen = len << 2;
+    const ptr = this.exports.boltffi_wasm_alloc(byteLen);
+    this.views().f32.set(value, ptr >>> 2);
+    return { ptr, len, allocationSize: byteLen };
+  }
+
+  allocF64Array(value: Float64Array | readonly number[]): PrimitiveBufferAlloc {
+    const len = value.length;
+    const byteLen = len << 3;
+    const ptr = this.exports.boltffi_wasm_alloc(byteLen);
+    this.views().f64.set(value, ptr >>> 3);
+    return { ptr, len, allocationSize: byteLen };
+  }
+
+  allocBoolArray(value: readonly boolean[]): PrimitiveBufferAlloc {
+    const len = value.length;
+    const ptr = this.exports.boltffi_wasm_alloc(len);
+    const view = new Uint8Array(this._memory.buffer, ptr, len);
+    for (let i = 0; i < len; i++) {
+      view[i] = value[i] ? 1 : 0;
+    }
+    return { ptr, len, allocationSize: len };
+  }
+
+  allocPrimitiveBuffer(
+    value: ReadonlyArray<number | bigint | boolean>,
+    elementType: PrimitiveBufferElementType
+  ): PrimitiveBufferAlloc {
+    const bytesPerElement = this.primitiveElementSize(elementType);
+    const elementCount = value.length;
+    const allocationSize = elementCount * bytesPerElement;
+    const ptr = this.exports.boltffi_wasm_alloc(allocationSize);
+    if (ptr === 0 && allocationSize > 0) {
+      throw new Error("Failed to allocate memory for primitive buffer");
+    }
+    const view = this.views().data;
+    value.forEach((entry, index) => {
+      const offset = ptr + index * bytesPerElement;
+      this.writePrimitiveElement(view, offset, entry, elementType);
+    });
+    return { ptr, len: elementCount, allocationSize };
+  }
+
+  allocCompositeBuffer<T>(
+    value: readonly T[],
+    elementSize: number,
+    writeElement: (writer: WriterAlloc, value: T) => void
+  ): WriterAlloc {
+    const writer = this.allocWriter(value.length * elementSize);
+    value.forEach((entry) => writeElement(writer, entry));
+    return writer;
+  }
+
+  borrowRecordArray<T>(
+    ptr: number,
+    byteLen: number,
+    stride: number,
+    decode: (reader: WireReader) => T
+  ): T[] {
+    if (ptr === 0 || byteLen === 0) return [];
+    if (byteLen % stride !== 0) {
+      throw new Error(`Invalid record array byte length ${byteLen} for stride ${stride}`);
+    }
+    const count = byteLen / stride;
+    const result: T[] = new Array(count);
+    const reader = new WireReader(this._memory.buffer, ptr);
+    for (let index = 0; index < count; index++) {
+      result[index] = decode(reader);
+    }
+    return result;
+  }
+
+  freePrimitiveBuffer(allocation: PrimitiveBufferAlloc): void {
+    if (allocation.ptr !== 0 && allocation.allocationSize !== 0) {
+      this.exports.boltffi_wasm_free(allocation.ptr, allocation.allocationSize);
+    }
+  }
+
+  copyPrimitiveBufferInto(
+    allocation: PrimitiveBufferAlloc,
+    target: Uint8Array | Int8Array | Int16Array | Uint16Array | Int32Array | Uint32Array | BigInt64Array | BigUint64Array | Float32Array | Float64Array,
+    elementType: Exclude<PrimitiveBufferElementType, "bool">
+  ): void {
+    const { ptr, len } = allocation;
+    switch (elementType) {
+      // `u8` only reaches this path from a `&mut [u8]` parameter. Every other
+      // shape of bytes crosses as a byte buffer, which has no way back.
+      case "u8":
+        (target as Uint8Array).set(this.views().bytes.subarray(ptr, ptr + len));
+        return;
+      case "i8":
+        (target as Int8Array).set(this.views().i8.subarray(ptr, ptr + len));
+        return;
+      case "i16":
+        (target as Int16Array).set(this.views().i16.subarray(ptr >>> 1, (ptr >>> 1) + len));
+        return;
+      case "u16":
+        (target as Uint16Array).set(this.views().u16.subarray(ptr >>> 1, (ptr >>> 1) + len));
+        return;
+      case "i32":
+      case "isize":
+        (target as Int32Array).set(this.views().i32.subarray(ptr >>> 2, (ptr >>> 2) + len));
+        return;
+      case "u32":
+      case "usize":
+        (target as Uint32Array).set(this.views().u32.subarray(ptr >>> 2, (ptr >>> 2) + len));
+        return;
+      case "i64":
+        (target as BigInt64Array).set(this.views().i64.subarray(ptr >>> 3, (ptr >>> 3) + len));
+        return;
+      case "u64":
+        (target as BigUint64Array).set(this.views().u64.subarray(ptr >>> 3, (ptr >>> 3) + len));
+        return;
+      case "f32":
+        (target as Float32Array).set(this.views().f32.subarray(ptr >>> 2, (ptr >>> 2) + len));
+        return;
+      case "f64":
+        (target as Float64Array).set(this.views().f64.subarray(ptr >>> 3, (ptr >>> 3) + len));
+    }
+  }
+
+  allocWriter(size: number): WriterAlloc {
+    const requestedCapacity = Math.max(size, MIN_WRITER_CAPACITY);
+    const pooled = this._writerPool.get(requestedCapacity);
+    if (pooled !== undefined) {
+      const writer = pooled.pop();
+      if (writer !== undefined) {
+        writer.reset();
+        return writer;
+      }
+    }
+
+    const allocator: WasmWireWriterAllocator = {
+      alloc: (allocationSize) => this.exports.boltffi_wasm_alloc(allocationSize),
+      realloc: (ptr, oldSize, newSize) =>
+        this.exports.boltffi_wasm_realloc(ptr, oldSize, newSize),
+      free: (ptr, allocationSize) => this.exports.boltffi_wasm_free(ptr, allocationSize),
+      buffer: () => this._memory.buffer,
+    };
+    return WireWriter.withWasmAllocation(requestedCapacity, allocator);
+  }
+
+  allocOwnedWriter(size: number): WriterAlloc {
+    const allocator: WasmWireWriterAllocator = {
+      alloc: (allocationSize) => this.exports.boltffi_wasm_alloc_owned_bytes(allocationSize),
+      realloc: () => {
+        throw new Error("Owned writer exceeded its size plan");
+      },
+      free: (ptr, allocationSize) =>
+        this.exports.boltffi_wasm_free_string_return(ptr, allocationSize),
+      buffer: () => this._memory.buffer,
+    };
+    return WireWriter.withWasmAllocation(size, allocator);
+  }
+
+  freeWriter(writer: WriterAlloc): void {
+    const capacity = writer.capacity;
+    writer.reset();
+    const bucket = this._writerPool.get(capacity) ?? [];
+    if (bucket.length < MAX_WRITERS_PER_CAPACITY) {
+      bucket.push(writer);
+      this._writerPool.set(capacity, bucket);
+      return;
+    }
+    writer.release();
+  }
+
+  readerFromWriter(writer: WriterAlloc): WireReader {
+    return new WireReader(this._memory.buffer, writer.ptr);
+  }
+
+  writerFromMemory(ptr: number, size: number): WriterAlloc {
+    // Callback trampolines call this once per element, so the allocator is
+    // built once and shared rather than rebuilt with four closures per call.
+    let allocator = this._regionAllocator;
+    if (allocator === null) {
+      allocator = WireWriter.fixedRegionAllocator(() => this._memory.buffer);
+      this._regionAllocator = allocator;
+    }
+    return WireWriter.withWasmRegion(ptr, size, allocator.buffer, allocator);
+  }
+
+  allocBufDescriptor(): number {
+    const ptr = this.exports.boltffi_wasm_alloc(FFI_BUF_DESCRIPTOR_SIZE);
+    if (ptr === 0) {
+      throw new Error("Failed to allocate memory for buffer descriptor");
+    }
+    new Uint8Array(this._memory.buffer, ptr, FFI_BUF_DESCRIPTOR_SIZE).fill(0);
+    return ptr;
+  }
+
+  freeBufDescriptor(ptr: number): void {
+    if (ptr !== 0) {
+      this.exports.boltffi_wasm_free(ptr, FFI_BUF_DESCRIPTOR_SIZE);
+    }
+  }
+
+  /**
+   * Lends Rust `len` bytes at `ptr` as one `FfiSpan`, returning the span's
+   * address, which is the one slot a wasm32 call takes for it.
+   */
+  lendSpan(ptr: number, len: number): number {
+    const at = this.reserveLent(FFI_SPAN_SIZE);
+    const view = this.views().data;
+    view.setUint32(at, ptr, true);
+    view.setUint32(at + 4, len, true);
+    return at;
+  }
+
+  /**
+   * Lends Rust the encoded value at `ptr` as one `FfiWriteback`, whose
+   * buffer Rust fills with the value as the call leaves it.
+   */
+  lendWriteback(ptr: number, len: number): number {
+    const at = this.reserveLent(FFI_WRITEBACK_SIZE);
+    const view = this.views().data;
+    view.setUint32(at, ptr, true);
+    view.setUint32(at + 4, len, true);
+    new Uint8Array(this._memory.buffer, at + FFI_SPAN_SIZE, FFI_BUF_DESCRIPTOR_SIZE).fill(0);
+    return at;
+  }
+
+  /** Reads the value Rust wrote back into the writeback at `at`. */
+  readWrittenBack(at: number): WireReader {
+    return this.readerFromBuf(at + FFI_SPAN_SIZE);
+  }
+
+  /** Frees the bytes Rust wrote back into the writeback at `at`. */
+  freeWrittenBack(at: number): void {
+    const { ptr, cap, align } = this.readBufDescriptor(at + FFI_SPAN_SIZE);
+    if (ptr !== 0 && cap !== 0) {
+      this.exports.boltffi_wasm_free_buf(ptr, cap, align);
+    }
+  }
+
+  /**
+   * Releases the span or writeback at `at` and everything lent after it.
+   *
+   * Releasing only ever lowers the top, so a call may release its lent
+   * slots in any order, and a callback that re-enters Rust releases only
+   * what it lent itself.
+   */
+  releaseLent(at: number): void {
+    const offset = at - this._lentStack;
+    if (offset >= 0 && offset < this._lentTop) {
+      this._lentTop = offset;
+    }
+  }
+
+  private reserveLent(size: number): number {
+    if (this._lentStack === 0) {
+      this._lentStack = this.exports.boltffi_wasm_alloc(LENT_STACK_SIZE);
+      if (this._lentStack === 0) {
+        throw new Error("Failed to allocate memory for lent spans");
+      }
+    }
+    if (this._lentTop + size > LENT_STACK_SIZE) {
+      throw new Error("Too many buffers lent to Rust at once");
+    }
+    const at = this._lentStack + this._lentTop;
+    this._lentTop += size;
+    return at;
+  }
+
+  readerFromBuf(bufPtr: number): WireReader {
+    const view = this.views().data;
+    const ptr = view.getUint32(bufPtr, true);
+    return new WireReader(this._memory.buffer, ptr);
+  }
+
+  freeBuf(bufPtr: number): void {
+    const { ptr, cap, align } = this.readBufDescriptor(bufPtr);
+    if (ptr !== 0 && cap !== 0) {
+      this.exports.boltffi_wasm_free_buf(ptr, cap, align);
+    }
+    this.exports.boltffi_wasm_free(bufPtr, FFI_BUF_DESCRIPTOR_SIZE);
+  }
+
+  writeBufDescriptor(bufPtr: number, dataPtr: number, dataLen: number, dataCap: number, dataAlign: number = 1): void {
+    const view = this.views().data;
+    view.setUint32(bufPtr, dataPtr, true);
+    view.setUint32(bufPtr + 4, dataLen, true);
+    view.setUint32(bufPtr + 8, dataCap, true);
+    view.setUint32(bufPtr + 12, dataAlign, true);
+  }
+
+  private readBufDescriptor(bufPtr: number): { ptr: number; len: number; cap: number; align: number } {
+    const view = this.views().data;
+    return {
+      ptr: view.getUint32(bufPtr, true),
+      len: view.getUint32(bufPtr + 4, true),
+      cap: view.getUint32(bufPtr + 8, true),
+      align: view.getUint32(bufPtr + 12, true) || 1,
+    };
+  }
+
+  writeToMemory(ptr: number, data: Uint8Array): void {
+    this.views().bytes.set(data, ptr);
+  }
+
+  readFromMemory(ptr: number, len: number): Uint8Array {
+    return this.views().bytes.slice(ptr, ptr + len);
+  }
+
+  readerFromMemory(ptr: number, len: number): WireReader {
+    const bytes = this.readFromMemory(ptr, len);
+    return new WireReader(bytes.buffer as ArrayBuffer, bytes.byteOffset);
+  }
+
+  spanPointer(span: number): number {
+    return this.views().data.getUint32(span, true);
+  }
+
+  spanLength(span: number): number {
+    return this.views().data.getUint32(span + 4, true);
+  }
+
+  readerFromSpan(span: number): WireReader {
+    return this.readerFromMemory(this.spanPointer(span), this.spanLength(span));
+  }
+
+  private returnedBuffer(at: number) {
+    const views = this.views();
+    const words = views.u32;
+    const index = at >>> 2;
+    return {
+      views,
+      pointer: words[index],
+      length: words[index + 1],
+      capacity: words[index + 2],
+      alignment: words[index + 3] || 1,
+    };
+  }
+
+  private freeReturned(pointer: number, capacity: number, alignment: number): void {
+    if (pointer !== 0 && capacity !== 0) {
+      this.exports.boltffi_wasm_free_buf(pointer, capacity, alignment);
+    }
+  }
+
+  private takeOptionalPrimitive(
+    at: number,
+    encodedSize: number,
+    primitive: OptionalPrimitive
+  ): boolean | number | bigint | null {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    if (pointer === 0 || length === 0) {
+      this.freeReturned(pointer, capacity, alignment);
+      return null;
+    }
+    try {
+      const view = views.data;
+      if (view.getUint8(pointer) === 0) {
+        return null;
+      }
+      if (length < 1 + encodedSize) {
+        throw new Error("Invalid returned optional payload");
+      }
+      const valueOffset = pointer + 1;
+      switch (primitive) {
+        case OptionalPrimitive.Bool:
+          return view.getUint8(valueOffset) !== 0;
+        case OptionalPrimitive.I8:
+          return view.getInt8(valueOffset);
+        case OptionalPrimitive.U8:
+          return view.getUint8(valueOffset);
+        case OptionalPrimitive.I16:
+          return view.getInt16(valueOffset, true);
+        case OptionalPrimitive.U16:
+          return view.getUint16(valueOffset, true);
+        case OptionalPrimitive.I32:
+          return view.getInt32(valueOffset, true);
+        case OptionalPrimitive.U32:
+          return view.getUint32(valueOffset, true);
+        case OptionalPrimitive.I64:
+          return view.getBigInt64(valueOffset, true);
+        case OptionalPrimitive.U64:
+          return view.getBigUint64(valueOffset, true);
+        case OptionalPrimitive.F32:
+          return view.getFloat32(valueOffset, true);
+        case OptionalPrimitive.F64:
+          return view.getFloat64(valueOffset, true);
+      }
+    } finally {
+      this.freeReturned(pointer, capacity, alignment);
+    }
+  }
+
+  takeOptionalBool(at: number): boolean | null {
+    return this.takeOptionalPrimitive(at, 1, OptionalPrimitive.Bool) as boolean | null;
+  }
+
+  takeOptionalI8(at: number): number | null {
+    return this.takeOptionalPrimitive(at, 1, OptionalPrimitive.I8) as number | null;
+  }
+
+  takeOptionalU8(at: number): number | null {
+    return this.takeOptionalPrimitive(at, 1, OptionalPrimitive.U8) as number | null;
+  }
+
+  takeOptionalI16(at: number): number | null {
+    return this.takeOptionalPrimitive(at, 2, OptionalPrimitive.I16) as number | null;
+  }
+
+  takeOptionalU16(at: number): number | null {
+    return this.takeOptionalPrimitive(at, 2, OptionalPrimitive.U16) as number | null;
+  }
+
+  takeOptionalI32(at: number): number | null {
+    return this.takeOptionalPrimitive(at, 4, OptionalPrimitive.I32) as number | null;
+  }
+
+  takeOptionalU32(at: number): number | null {
+    return this.takeOptionalPrimitive(at, 4, OptionalPrimitive.U32) as number | null;
+  }
+
+  takeOptionalI64(at: number): bigint | null {
+    return this.takeOptionalPrimitive(at, 8, OptionalPrimitive.I64) as bigint | null;
+  }
+
+  takeOptionalU64(at: number): bigint | null {
+    return this.takeOptionalPrimitive(at, 8, OptionalPrimitive.U64) as bigint | null;
+  }
+
+  takeOptionalF32(at: number): number | null {
+    return this.takeOptionalPrimitive(at, 4, OptionalPrimitive.F32) as number | null;
+  }
+
+  takeOptionalF64(at: number): number | null {
+    return this.takeOptionalPrimitive(at, 8, OptionalPrimitive.F64) as number | null;
+  }
+
+  unpackOptionBool(packed: number): boolean | null {
+    if (Number.isNaN(packed)) return null;
+    return packed !== 0;
+  }
+
+  unpackOptionI8(packed: number): number | null {
+    if (Number.isNaN(packed)) return null;
+    return packed | 0;
+  }
+
+  unpackOptionU8(packed: number): number | null {
+    if (Number.isNaN(packed)) return null;
+    return packed >>> 0;
+  }
+
+  unpackOptionI16(packed: number): number | null {
+    if (Number.isNaN(packed)) return null;
+    return packed | 0;
+  }
+
+  unpackOptionU16(packed: number): number | null {
+    if (Number.isNaN(packed)) return null;
+    return packed >>> 0;
+  }
+
+  unpackOptionI32(packed: number): number | null {
+    if (Number.isNaN(packed)) return null;
+    return packed | 0;
+  }
+
+  unpackOptionU32(packed: number): number | null {
+    if (Number.isNaN(packed)) return null;
+    return packed >>> 0;
+  }
+
+  packOptionScalar(value: number | boolean | null): number {
+    if (value === null) return Number.NaN;
+    if (typeof value === "boolean") return value ? 1 : 0;
+    return value;
+  }
+
+  packOptionF64Bits(value: number | null): bigint {
+    if (value === null) return OPTION_F64_NONE;
+    if (Number.isNaN(value)) return OPTION_F64_NAN;
+    this._optionF64Values[0] = value;
+    return this._optionF64Bits[0];
+  }
+
+  unpackOptionF64Bits(packed: bigint): number | null {
+    if (packed === OPTION_F64_NONE) return null;
+    this._optionF64Bits[0] = packed;
+    return this._optionF64Values[0];
+  }
+
+  unpackOptionF32(packed: number): number | null {
+    if (Number.isNaN(packed)) return null;
+    return packed;
+  }
+
+  unpackOptionF64(packed: number): number | null {
+    if (!Number.isNaN(packed)) return packed;
+    const slotIndex = this._returnSlotAddr >>> 2;
+    return this.views().u32[slotIndex] === 0 ? null : packed;
+  }
+
+  takeUtf8String(at: number): string {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    if (pointer === 0 || length === 0) {
+      this.freeReturned(pointer, capacity, alignment);
+      return "";
+    }
+    try {
+      return readUtf8(new Uint8Array(views.buffer, pointer, length));
+    } finally {
+      this.freeReturned(pointer, capacity, alignment);
+    }
+  }
+
+  /**
+   * Takes a returned byte buffer whose length came with the call.
+   *
+   * The framed counterpart, `takeWireBytes`, reads a `u32` the buffer carries
+   * and then checks it equals `length - 4`, so the prefix never told it
+   * anything the buffer descriptor had not. Writing that prefix costs the Rust
+   * side a shift of the whole payload, which is why this shape exists.
+   */
+  takeBytes(at: number): Uint8Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    if (pointer === 0 || length === 0) {
+      this.freeReturned(pointer, capacity, alignment);
+      return new Uint8Array(0);
+    }
+    try {
+      const bytes = views.bytes;
+      if (pointer + length > bytes.length) {
+        throw new Error("Invalid returned bytes length");
+      }
+      // One allocation: building a view and then copying it made two.
+      return bytes.slice(pointer, pointer + length);
+    } finally {
+      this.freeReturned(pointer, capacity, alignment);
+    }
+  }
+
+  takeWireString(at: number): string {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    try {
+      if (pointer === 0 || length < 4) {
+        throw new Error("Invalid returned wire string");
+      }
+      const bytes = views.bytes;
+      const payloadLength = views.data.getUint32(pointer, true);
+      if (payloadLength !== length - 4 || pointer + length > bytes.length) {
+        throw new Error("Invalid returned wire string length");
+      }
+      const start = pointer + 4;
+      return readUtf8(bytes.subarray(start, start + payloadLength));
+    } finally {
+      this.freeReturned(pointer, capacity, alignment);
+    }
+  }
+
+  takeWireBytes(at: number): Uint8Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    try {
+      if (pointer === 0 || length < 4) {
+        throw new Error("Invalid returned wire bytes");
+      }
+      const bytes = views.bytes;
+      const payloadLength = views.data.getUint32(pointer, true);
+      if (payloadLength !== length - 4 || pointer + length > bytes.length) {
+        throw new Error("Invalid returned wire bytes length");
+      }
+      const start = pointer + 4;
+      // One allocation: building a view and then copying it made two.
+      return bytes.slice(start, start + payloadLength);
+    } finally {
+      this.freeReturned(pointer, capacity, alignment);
+    }
+  }
+
+  /**
+   * Reads a returned buffer in place, without copying it out of wasm memory.
+   *
+   * `takeBuffer` copies the payload into a fresh `ArrayBuffer` and wraps it in
+   * a new `DataView` on every call, which dominates the cost of decoding a
+   * small record. Here the reader borrows wasm memory instead, and the payload
+   * is freed once `read` returns.
+   *
+   * Safe because the reader is in borrowed mode: reads that would hand out a
+   * view over that memory copy instead, so nothing the callback returns can
+   * outlive the free below. The reader spans exactly the payload, so a
+   * malformed length throws rather than reading past it, and it is detached
+   * afterwards, so a reader that escapes `read` throws rather than reading
+   * freed memory. `read` returning a promise is still the caller's problem:
+   * the payload is freed when `read` returns, not when the promise settles.
+   */
+  readBuffer<T>(at: number, read: (reader: WireReader) => T): T {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const empty = pointer === 0 || length === 0;
+    const buffer = empty ? EMPTY_BUFFER : views.buffer;
+    const start = empty ? 0 : pointer;
+    const size = empty ? 0 : length;
+
+    // A nested call would reset the reader the outer one is still using, so it
+    // gets its own. Generated codecs never nest, but the method is public.
+    if (this.borrowedReaderInUse) {
+      const reader = new WireReader(buffer, start, true, size);
+      try {
+        return read(reader);
+      } finally {
+        reader.invalidate();
+        this.freeReturned(pointer, capacity, alignment);
+      }
+    }
+
+    this.borrowedReaderInUse = true;
+    try {
+      return read(this.borrowedReader.reset(buffer, start, size, true));
+    } finally {
+      this.borrowedReader.invalidate();
+      this.borrowedReaderInUse = false;
+      this.freeReturned(pointer, capacity, alignment);
+    }
+  }
+
+  takeBuffer(at: number): WireReader {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    if (pointer === 0 || length === 0) {
+      this.freeReturned(pointer, capacity, alignment);
+      return new WireReader(new ArrayBuffer(0), 0);
+    }
+    const copy = new Uint8Array(views.buffer, pointer, length).slice();
+    this.freeReturned(pointer, capacity, alignment);
+    return new WireReader(copy.buffer, 0);
+  }
+
+  /** Reads the batch of stream items returned at `at`; an empty buffer is an empty batch. */
+  takeBatch<T>(at: number, read: (reader: WireReader) => T[]): T[] {
+    const empty = this.views().u32[(at >>> 2) + 1] === 0;
+    const reader = this.takeBuffer(at);
+    return empty ? [] : read(reader);
+  }
+
+  takeU8Array(at: number): Uint8Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const result = views.bytes.slice(pointer, pointer + length);
+    this.freeReturned(pointer, capacity, alignment);
+    return result;
+  }
+
+  takeI8Array(at: number): Int8Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const result = views.i8.slice(pointer, pointer + length);
+    this.freeReturned(pointer, capacity, alignment);
+    return result;
+  }
+
+  takeI16Array(at: number): Int16Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const start = pointer >>> 1;
+    const result = views.i16.slice(start, start + (length >>> 1));
+    this.freeReturned(pointer, capacity, alignment);
+    return result;
+  }
+
+  takeU16Array(at: number): Uint16Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const start = pointer >>> 1;
+    const result = views.u16.slice(start, start + (length >>> 1));
+    this.freeReturned(pointer, capacity, alignment);
+    return result;
+  }
+
+  takeI32Array(at: number): Int32Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const start = pointer >>> 2;
+    const result = views.i32.slice(start, start + (length >>> 2));
+    this.freeReturned(pointer, capacity, alignment);
+    return result;
+  }
+
+  takeU32Array(at: number): Uint32Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const start = pointer >>> 2;
+    const result = views.u32.slice(start, start + (length >>> 2));
+    this.freeReturned(pointer, capacity, alignment);
+    return result;
+  }
+
+  takeI64Array(at: number): BigInt64Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const start = pointer >>> 3;
+    const result = views.i64.slice(start, start + (length >>> 3));
+    this.freeReturned(pointer, capacity, alignment);
+    return result;
+  }
+
+  takeU64Array(at: number): BigUint64Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const start = pointer >>> 3;
+    const result = views.u64.slice(start, start + (length >>> 3));
+    this.freeReturned(pointer, capacity, alignment);
+    return result;
+  }
+
+  takeF32Array(at: number): Float32Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const start = pointer >>> 2;
+    const result = views.f32.slice(start, start + (length >>> 2));
+    this.freeReturned(pointer, capacity, alignment);
+    return result;
+  }
+
+  takeF64Array(at: number): Float64Array {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const start = pointer >>> 3;
+    const result = views.f64.slice(start, start + (length >>> 3));
+    this.freeReturned(pointer, capacity, alignment);
+    return result;
+  }
+
+  takeBoolArray(at: number): boolean[] {
+    const { views, pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    const result = toBoolArray(views.bytes.subarray(pointer, pointer + length));
+    this.freeReturned(pointer, capacity, alignment);
+    return result;
+  }
+
+  takeRecordArray<T>(at: number, stride: number, decode: (reader: WireReader) => T): T[] {
+    const { pointer, length, capacity, alignment } = this.returnedBuffer(at);
+    try {
+      return this.borrowRecordArray(pointer, length, stride, decode);
+    } finally {
+      this.freeReturned(pointer, capacity, alignment);
+    }
+  }
+
+  private primitiveElementSize(elementType: PrimitiveBufferElementType): number {
+    switch (elementType) {
+      case "bool":
+      case "i8":
+      case "u8":
+        return 1;
+      case "i16":
+      case "u16":
+        return 2;
+      case "i32":
+      case "u32":
+      case "isize":
+      case "usize":
+      case "f32":
+        return 4;
+      case "i64":
+      case "u64":
+      case "f64":
+        return 8;
+    }
+  }
+
+  private writePrimitiveElement(
+    view: DataView,
+    offset: number,
+    value: number | bigint | boolean,
+    elementType: PrimitiveBufferElementType
+  ): void {
+    switch (elementType) {
+      case "bool":
+        view.setUint8(offset, value ? 1 : 0);
+        return;
+      case "i8":
+        view.setInt8(offset, Number(value));
+        return;
+      case "u8":
+        view.setUint8(offset, Number(value));
+        return;
+      case "i16":
+        view.setInt16(offset, Number(value), true);
+        return;
+      case "u16":
+        view.setUint16(offset, Number(value), true);
+        return;
+      case "i32":
+      case "isize":
+        view.setInt32(offset, Number(value), true);
+        return;
+      case "u32":
+      case "usize":
+        view.setUint32(offset, Number(value), true);
+        return;
+      case "i64":
+        view.setBigInt64(offset, BigInt(value), true);
+        return;
+      case "u64":
+        view.setBigUint64(offset, BigInt(value), true);
+        return;
+      case "f32":
+        view.setFloat32(offset, Number(value), true);
+        return;
+      case "f64":
+        view.setFloat64(offset, Number(value), true);
+        return;
+    }
+  }
+}
+
+export interface BoltFFIImports {
+  env?: Record<string, WebAssembly.ImportValue>;
+  wasmBindgen?: WasmBindgenModule;
+  bind?: (module: BoltFFIModule) => void;
+}
+
+export async function instantiateBoltFFI(
+  source: BufferSource | Response | WebAssembly.Module,
+  expectedVersion: number,
+  imports?: BoltFFIImports
+): Promise<BoltFFIModule> {
+  imports?.wasmBindgen?.acquire();
+  const asyncManager = new AsyncFutureManager();
+  const streamManager = new StreamPollManager();
+
+  const importObject: WebAssembly.Imports = {
+    ...imports?.wasmBindgen?.imports,
+    env: {
+      __boltffi_wake: (handle: number) => asyncManager.wake(handle),
+      __boltffi_stream_wake: (handle: number, result: number) => streamManager.wake(handle, result),
+      ...(imports?.env ?? {}),
+    },
+  };
+
+  try {
+    let instance: WebAssembly.Instance;
+    if (source instanceof WebAssembly.Module) {
+      instance = await WebAssembly.instantiate(source, importObject);
+    } else {
+      const wasmSource = source instanceof Response ? await source.arrayBuffer() : source;
+      ({ instance } = await WebAssembly.instantiate(wasmSource, importObject));
+    }
+    const exports = instance.exports as BoltFFIExports;
+    const actualVersion = exports.boltffi_wasm_abi_version();
+    if (actualVersion !== expectedVersion) {
+      throw new Error(
+        `BoltFFI ABI version mismatch: expected ${expectedVersion}, got ${actualVersion}`
+      );
+    }
+    const module = new BoltFFIModule(instance, asyncManager, streamManager);
+    imports?.bind?.(module);
+    imports?.wasmBindgen?.initialize(instance.exports);
+    return module;
+  } catch (error) {
+    imports?.wasmBindgen?.release();
+    throw error;
+  }
+}
+
+export function instantiateBoltFFISync(
+  source: BufferSource,
+  expectedVersion: number,
+  imports?: BoltFFIImports
+): BoltFFIModule {
+  imports?.wasmBindgen?.acquire();
+  const asyncManager = new AsyncFutureManager();
+  const streamManager = new StreamPollManager();
+
+  const importObject: WebAssembly.Imports = {
+    ...imports?.wasmBindgen?.imports,
+    env: {
+      __boltffi_wake: (handle: number) => asyncManager.wake(handle),
+      __boltffi_stream_wake: (handle: number, result: number) => streamManager.wake(handle, result),
+      ...(imports?.env ?? {}),
+    },
+  };
+
+  try {
+    const wasmModule = new WebAssembly.Module(source);
+    const instance = new WebAssembly.Instance(wasmModule, importObject);
+    const exports = instance.exports as BoltFFIExports;
+    const actualVersion = exports.boltffi_wasm_abi_version();
+    if (actualVersion !== expectedVersion) {
+      throw new Error(
+        `BoltFFI ABI version mismatch: expected ${expectedVersion}, got ${actualVersion}`
+      );
+    }
+    const module = new BoltFFIModule(instance, asyncManager, streamManager);
+    imports?.bind?.(module);
+    imports?.wasmBindgen?.initialize(instance.exports);
+    return module;
+  } catch (error) {
+    imports?.wasmBindgen?.release();
+    throw error;
+  }
+}

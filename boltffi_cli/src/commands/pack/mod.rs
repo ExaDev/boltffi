@@ -8,7 +8,7 @@ use crate::reporter::Reporter;
 pub use self::request::{
     PackAllOptions, PackAndroidOptions, PackAppleOptions, PackCOptions, PackCSharpOptions,
     PackCommand, PackDartOptions, PackDartWebOptions, PackExecutionOptions, PackJavaOptions,
-    PackKmpOptions, PackPythonOptions, PackRubyOptions, PackWasmOptions,
+    PackKmpOptions, PackNodeOptions, PackPythonOptions, PackRubyOptions, PackWasmOptions,
 };
 pub(crate) use crate::pack::android::pack_android;
 pub(crate) use crate::pack::apple::pack_apple;
@@ -21,6 +21,7 @@ pub(crate) use crate::pack::java::{
     prepare_java_pack,
 };
 pub(crate) use crate::pack::kmp::{ensure_kmp_no_build_supported, pack_kmp};
+pub(crate) use crate::pack::node::{NodeTarget, pack_node};
 pub(crate) use crate::pack::python::pack_python;
 pub(crate) use crate::pack::ruby::pack_ruby;
 pub(crate) use crate::pack::wasm::pack_wasm;
@@ -39,5 +40,6 @@ pub fn run_pack(config: &Config, command: PackCommand, reporter: &Reporter) -> R
         PackCommand::CSharp(options) => pack_csharp(config, options, reporter),
         PackCommand::C(options) => pack_c(config, options, reporter),
         PackCommand::Ruby(options) => pack_ruby(config, options, reporter),
+        PackCommand::Node(node, options) => pack_node(config, node, options, reporter),
     }
 }

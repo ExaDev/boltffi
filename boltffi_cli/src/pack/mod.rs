@@ -6,6 +6,7 @@ pub mod dart;
 pub mod dart_web;
 pub mod java;
 pub mod kmp;
+pub(crate) mod node;
 pub mod python;
 pub mod ruby;
 pub(crate) mod scratch;

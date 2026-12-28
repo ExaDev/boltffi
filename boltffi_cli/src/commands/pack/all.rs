@@ -5,11 +5,11 @@ use crate::config::Config;
 use crate::reporter::Reporter;
 
 use super::{
-    PackAllOptions, PackAndroidOptions, PackAppleOptions, PackCOptions, PackCSharpOptions,
-    PackDartOptions, PackDartWebOptions, PackExecutionOptions, PackJavaOptions, PackKmpOptions,
-    PackPythonOptions, PackRubyOptions, PackWasmOptions, pack_android, pack_apple, pack_c,
-    pack_csharp, pack_dart, pack_dart_web, pack_kmp, pack_prepared_java, pack_python, pack_ruby,
-    pack_wasm, prepare_java_pack,
+    NodeTarget, PackAllOptions, PackAndroidOptions, PackAppleOptions, PackCOptions,
+    PackCSharpOptions, PackDartOptions, PackDartWebOptions, PackExecutionOptions, PackJavaOptions,
+    PackKmpOptions, PackNodeOptions, PackPythonOptions, PackRubyOptions, PackWasmOptions,
+    pack_android, pack_apple, pack_c, pack_csharp, pack_dart, pack_dart_web, pack_kmp, pack_node,
+    pack_prepared_java, pack_python, pack_ruby, pack_wasm, prepare_java_pack,
 };
 
 pub(super) fn pack_all(
@@ -184,6 +184,21 @@ pub(super) fn pack_all(
             reporter,
         )?;
         packed_any = true;
+    }
+
+    for node in NodeTarget::ALL.iter().copied() {
+        if config.should_process(node.target, options.experimental) {
+            pack_node(
+                config,
+                node,
+                PackNodeOptions {
+                    execution: options.execution.clone(),
+                    experimental: options.experimental,
+                },
+                reporter,
+            )?;
+            packed_any = true;
+        }
     }
 
     if !packed_any {

@@ -7,6 +7,7 @@ use boltffi_bindgen::target::Target;
 
 use crate::cli::Result;
 use crate::config::Config;
+use crate::pack::node::NodeTarget;
 
 pub enum GenerateTarget {
     Swift,
@@ -21,6 +22,7 @@ pub enum GenerateTarget {
     CSharp,
     C,
     Ruby,
+    Node(NodeTarget),
     All,
 }
 
@@ -46,7 +48,9 @@ pub fn run_generate_with_output(config: &Config, options: GenerateOptions) -> Re
         GenerateTarget::Python => bindings::run_generation(config, &options),
         GenerateTarget::CSharp => bindings::run_generation(config, &options),
         GenerateTarget::C => bindings::run_generation(config, &options),
-        GenerateTarget::Ruby => bindings::run_generation(config, &options),
+        GenerateTarget::Ruby | GenerateTarget::Node(_) => {
+            bindings::run_generation(config, &options)
+        }
         GenerateTarget::All => {
             if config.should_process(Target::Swift, options.experimental) {
                 bindings::run_generation(
@@ -176,6 +180,21 @@ pub fn run_generate_with_output(config: &Config, options: GenerateOptions) -> Re
                         deny_skipped: options.deny_skipped,
                     },
                 )?;
+            }
+
+            for node in NodeTarget::ALL {
+                if config.should_process(node.target, options.experimental) {
+                    bindings::run_generation(
+                        config,
+                        &GenerateOptions {
+                            target: GenerateTarget::Node(*node),
+                            output: options.output.clone(),
+                            experimental: options.experimental,
+                            cargo_args: options.cargo_args.clone(),
+                            deny_skipped: options.deny_skipped,
+                        },
+                    )?;
+                }
             }
 
             if config.should_process(Target::CSharp, options.experimental) {

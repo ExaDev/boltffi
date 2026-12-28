@@ -11,13 +11,13 @@ use crate::commands::init::InitOptions;
 use crate::commands::pack::{
     PackAllOptions, PackAndroidOptions, PackAppleOptions, PackCOptions, PackCSharpOptions,
     PackCommand, PackDartOptions, PackDartWebOptions, PackExecutionOptions, PackJavaOptions,
-    PackKmpOptions, PackPythonOptions, PackRubyOptions, PackWasmOptions,
+    PackKmpOptions, PackNodeOptions, PackPythonOptions, PackRubyOptions, PackWasmOptions,
     check_java_packaging_prereqs,
 };
 use crate::commands::verify::VerifyOptions;
 use crate::commands::{run_build, run_check, run_doctor, run_init, run_pack, run_verify};
 use crate::config::{Config, ConfigError};
-use crate::pack::PackError;
+use crate::pack::{PackError, node::NodeTarget};
 use crate::reporter;
 use crate::target::Architecture;
 use crate::toolchain::AndroidToolchainError;
@@ -448,6 +448,18 @@ pub(crate) enum PackTargetArg {
     },
 }
 
+#[derive(clap::Args)]
+pub(crate) struct PackNodeArg {
+    #[arg(long)]
+    release: bool,
+
+    #[arg(long, hide = true)]
+    no_build: bool,
+
+    #[arg(long, help = "Enable experimental targets/features")]
+    experimental: bool,
+}
+
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub(crate) enum PackLayoutArg {
     #[value(help = "Single SwiftPM package with wrapper target + generated sources")]
@@ -801,6 +813,28 @@ pub(crate) fn execute_command(
             })
         }
     }
+}
+
+fn node_command(
+    node: NodeTarget,
+    arguments: PackNodeArg,
+    regenerate: bool,
+    deny_skipped: bool,
+    cargo_args: Vec<String>,
+) -> PackCommand {
+    PackCommand::Node(
+        node,
+        PackNodeOptions {
+            execution: pack_execution_options(
+                arguments.release,
+                regenerate,
+                arguments.no_build,
+                deny_skipped,
+                cargo_args,
+            ),
+            experimental: arguments.experimental,
+        },
+    )
 }
 
 fn pack_execution_options(

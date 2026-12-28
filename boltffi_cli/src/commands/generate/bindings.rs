@@ -24,6 +24,7 @@ use crate::config::{
     Config, KotlinFactoryStyle, SpmLayout, TargetSection,
     targets::kotlin::{KotlinApiStyle, KotlinDesktopLoader, KotlinTimeTypes},
 };
+use crate::pack::node::generate_node;
 use crate::toolchain::{AndroidToolchain, NativeHostToolchain};
 
 use super::{
@@ -112,6 +113,14 @@ pub fn run_generation(config: &Config, options: &GenerateOptions) -> Result<()> 
         GenerateTarget::Header => generate_header(config, options),
         GenerateTarget::C => generate_c(config, options),
         GenerateTarget::Ruby => generate_ruby(config, options),
+        GenerateTarget::Node(node) => generate_node(
+            config,
+            *node,
+            options.output.clone(),
+            options.experimental,
+            &generation_cargo_args(config, Some(node.section), options),
+            options.deny_skipped,
+        ),
         other => Err(CliError::CommandFailed {
             command: format!("cannot directly generate {}", target_label(other)),
             status: None,
@@ -1123,6 +1132,7 @@ fn target_label(target: &GenerateTarget) -> &'static str {
         GenerateTarget::CSharp => "csharp",
         GenerateTarget::C => "c",
         GenerateTarget::Ruby => "ruby",
+        GenerateTarget::Node(node) => node.target.name(),
         GenerateTarget::All => "all",
     }
 }
