@@ -50,6 +50,8 @@ pub enum BridgeCapability {
     PythonExtension,
     /// N-API surface.
     Napi,
+    /// Struct-free C functions and callback tables for a Node.js host.
+    Node,
 }
 
 /// Support state for one backend capability.
