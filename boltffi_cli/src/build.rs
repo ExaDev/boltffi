@@ -306,8 +306,12 @@ impl<'a> Builder<'a> {
     }
 
     fn apply_expansion(&self, command: &mut Command) {
-        if matches!(self.options.selection, BuildSelection::Expanded(_)) {
+        if let BuildSelection::Expanded(expansion) = &self.options.selection {
             command.arg("--lib");
+            // Cargo leaves out link-time optimisation when the crate is built as an rlib too, which no package holds.
+            if let Some(crate_types) = expansion.foreign_crate_types() {
+                command.arg("--crate-type").arg(crate_types);
+            }
         }
     }
 
@@ -537,7 +541,11 @@ name = "demo"
                 .windows(2)
                 .any(|arguments| arguments == ["--features", "ffi"])
         );
-        assert_eq!(arguments.last().map(String::as_str), Some("--lib"));
+        assert_eq!(
+            &arguments[arguments.len() - 3..],
+            ["--lib", "--crate-type", "staticlib,cdylib"],
+            "an rlib among the crate types turns link-time optimisation off"
+        );
         assert!(!arguments.iter().any(|argument| argument == "--target"));
     }
 
@@ -571,8 +579,14 @@ name = "demo"
             .collect::<Vec<_>>();
 
         assert_eq!(
-            &arguments[arguments.len() - 3..],
-            ["--lib", "--", "--print=native-static-libs"],
+            &arguments[arguments.len() - 5..],
+            [
+                "--lib",
+                "--crate-type",
+                "staticlib,cdylib",
+                "--",
+                "--print=native-static-libs"
+            ],
             "cargo rejects --print on stable unless it follows the rustc `--`"
         );
     }
