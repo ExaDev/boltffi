@@ -307,11 +307,7 @@ impl<'a> Builder<'a> {
 
     fn apply_expansion(&self, command: &mut Command) {
         if let BuildSelection::Expanded(expansion) = &self.options.selection {
-            command.arg("--lib");
-            // Cargo leaves out link-time optimisation when the crate is built as an rlib too, which no package holds.
-            if let Some(crate_types) = expansion.foreign_crate_types() {
-                command.arg("--crate-type").arg(crate_types);
-            }
+            command.args(expansion.selected_library().cargo_arguments());
         }
     }
 

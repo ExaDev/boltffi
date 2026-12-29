@@ -748,7 +748,7 @@ pub(crate) fn build_jvm_native_library(
         .toolchain
         .configure_cargo_build(&mut command);
     if binding_expansion.is_some() {
-        command.arg("--lib");
+        command.args(cargo_context.library.cargo_arguments());
     }
 
     if !run_command_streaming(&mut command, on_output.as_ref()) {
@@ -1451,7 +1451,7 @@ pub(crate) fn query_native_link_metadata(
     command
         .args(&cargo_context.cargo_command_args)
         .arg("--message-format=json-render-diagnostics")
-        .arg("--lib");
+        .args(cargo_context.library.cargo_arguments());
     packaging_target
         .toolchain
         .configure_cargo_build(&mut command);
@@ -1521,7 +1521,9 @@ fn query_library_filenames(cargo_context: &JvmCargoContext) -> Result<Vec<String
         command.arg("--release");
     }
 
-    command.args(&cargo_context.cargo_command_args).arg("--lib");
+    command
+        .args(&cargo_context.cargo_command_args)
+        .args(cargo_context.library.cargo_arguments());
     command.arg("--").arg("--print=file-names");
 
     let output = command.output().map_err(|source| CliError::CommandFailed {

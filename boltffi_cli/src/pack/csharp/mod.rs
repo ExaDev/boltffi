@@ -7,7 +7,7 @@ use boltffi_bindgen::cargo::LibraryCargoArgs;
 use crate::build::{
     CargoBuildProfile, OutputCallback, resolve_build_profile, run_command_streaming,
 };
-use crate::cargo::Cargo;
+use crate::cargo::{Cargo, SelectedLibrary};
 use crate::cli::{CliError, Result};
 use crate::commands::generate::run_generate_csharp_with_output_from_source_dir;
 use crate::commands::pack::PackCSharpOptions;
@@ -97,6 +97,7 @@ struct CSharpCargoContext {
     rust_target_triple: String,
     release: bool,
     build_profile: CargoBuildProfile,
+    library: SelectedLibrary,
     artifact_name: String,
     cargo_manifest_path: PathBuf,
     package_selector: Option<String>,
@@ -165,6 +166,8 @@ impl CSharpPackagingPlan {
             });
         }
 
+        let library = SelectedLibrary::from_target(&cargo_manifest_path, package, library_target);
+
         let source_directory = package
             .manifest_path
             .parent()
@@ -221,6 +224,7 @@ impl CSharpPackagingPlan {
                     rust_target_triple,
                     release,
                     build_profile: build_profile.clone(),
+                    library: library.clone(),
                     artifact_name: artifact_name.clone(),
                     cargo_manifest_path: cargo_manifest_path.clone(),
                     package_selector: package_selector.clone(),
@@ -324,7 +328,7 @@ fn build_csharp_native_library(
             status: None,
         })?
         .configure_cargo_build(&mut command);
-    command.arg("--lib");
+    command.args(cargo_context.library.cargo_arguments());
 
     if step.is_verbose() {
         crate::pack::print_verbose_detail(&format!(
@@ -718,7 +722,7 @@ mod tests {
         render_csharp_project,
     };
     use crate::build::CargoBuildProfile;
-    use crate::cargo::{Cargo, CargoCrateType};
+    use crate::cargo::{Cargo, CargoCrateType, SelectedLibrary};
     use crate::cli::CliError;
     use crate::commands::pack::{PackCSharpOptions, PackExecutionOptions};
     use crate::config::{
@@ -885,6 +889,7 @@ mod tests {
                 rust_target_triple: rust_target_triple.to_string(),
                 release: false,
                 build_profile: CargoBuildProfile::Debug,
+                library: SelectedLibrary::fixture("demo", "/tmp/demo/Cargo.toml", "demo"),
                 artifact_name: "demo".to_string(),
                 cargo_manifest_path: PathBuf::from("/tmp/demo/Cargo.toml"),
                 package_selector: None,

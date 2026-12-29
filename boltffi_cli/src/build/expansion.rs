@@ -78,14 +78,6 @@ impl BindingExpansion {
         self.toolchain_selector.as_deref()
     }
 
-    /// The crate types that other languages load, as Cargo's `--crate-type` takes them, out of those that the crate declares. `None` when it declares neither.
-    pub(crate) fn foreign_crate_types(&self) -> Option<String> {
-        let staticlib = self.library.builds_staticlib().then_some("staticlib");
-        let cdylib = self.library.builds_cdylib().then_some("cdylib");
-        let declared: Vec<_> = staticlib.into_iter().chain(cdylib).collect();
-        (!declared.is_empty()).then(|| declared.join(","))
-    }
-
     pub(crate) fn selected_library(&self) -> &SelectedLibrary {
         &self.library
     }
@@ -185,19 +177,6 @@ mod tests {
                 .unwrap(),
             toolchain_selector: Some("+nightly".to_string()),
         }
-    }
-
-    #[test]
-    fn builds_only_the_foreign_crate_types_that_the_crate_declares() {
-        let types = |staticlib, cdylib| {
-            expansion()
-                .fixture_outputs(staticlib, cdylib)
-                .foreign_crate_types()
-        };
-        assert_eq!(types(true, true).as_deref(), Some("staticlib,cdylib"));
-        assert_eq!(types(true, false).as_deref(), Some("staticlib"));
-        assert_eq!(types(false, true).as_deref(), Some("cdylib"));
-        assert_eq!(types(false, false), None);
     }
 
     #[test]

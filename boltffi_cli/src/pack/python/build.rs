@@ -73,7 +73,7 @@ impl<'a> PythonSharedLibraryBuilder<'a> {
         // drops `--lib` so appending it below cannot duplicate it, and rejects a `--`
         // tail, a package set and a non-library target up front — all three of which
         command.args(self.plan.expansion.cargo_args().as_slice());
-        command.arg("--lib");
+        command.args(self.plan.expansion.selected_library().cargo_arguments());
 
         Ok(command)
     }
@@ -101,7 +101,10 @@ mod tests {
             .map(|arg| arg.to_string())
             .collect::<Vec<_>>();
         assert_eq!(args.first().map(String::as_str), Some("rustc"));
-        assert_eq!(args.last().map(String::as_str), Some("--lib"));
+        assert_eq!(
+            &args[args.len() - 3..],
+            ["--lib", "--crate-type", "staticlib,cdylib"]
+        );
     }
 
     /// Passing the *parsed* expansion args rather than the raw probe arguments is

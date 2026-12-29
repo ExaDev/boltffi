@@ -87,7 +87,21 @@ impl SelectedLibrary {
         self.builds_cdylib
     }
 
-    fn from_target(
+    /// The arguments that make Cargo build this library and only the crate types that other languages load, out of those that it declares. A library that declares neither is built as it is.
+    ///
+    /// Cargo leaves out link-time optimisation when the crate is built as an rlib too, which no package holds.
+    pub(crate) fn cargo_arguments(&self) -> Vec<String> {
+        let staticlib = self.builds_staticlib.then_some("staticlib");
+        let cdylib = self.builds_cdylib.then_some("cdylib");
+        let crate_types: Vec<_> = staticlib.into_iter().chain(cdylib).collect();
+        let mut arguments = vec!["--lib".to_owned()];
+        if !crate_types.is_empty() {
+            arguments.extend(["--crate-type".to_owned(), crate_types.join(",")]);
+        }
+        arguments
+    }
+
+    pub(crate) fn from_target(
         cargo_manifest_path: &Path,
         package: &CargoMetadataPackage,
         target: &CargoMetadataPackageTarget,
@@ -165,6 +179,27 @@ mod tests {
             },
             targets: TargetsConfig::default(),
         }
+    }
+
+    #[test]
+    fn builds_only_the_foreign_crate_types_that_the_library_declares() {
+        let library = SelectedLibrary::fixture("demo", "/demo/Cargo.toml", "demo");
+        let arguments = |staticlib, cdylib| {
+            library
+                .clone()
+                .fixture_outputs(staticlib, cdylib)
+                .cargo_arguments()
+        };
+        assert_eq!(
+            arguments(true, true),
+            ["--lib", "--crate-type", "staticlib,cdylib"]
+        );
+        assert_eq!(
+            arguments(true, false),
+            ["--lib", "--crate-type", "staticlib"]
+        );
+        assert_eq!(arguments(false, true), ["--lib", "--crate-type", "cdylib"]);
+        assert_eq!(arguments(false, false), ["--lib"]);
     }
 
     #[test]
