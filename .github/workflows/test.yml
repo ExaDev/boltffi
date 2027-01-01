@@ -1,0 +1,10 @@
+name: Actions test
+on:
+  push:
+    branches: [scratch/actions-test]
+permissions: {}
+jobs:
+  echo:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo started
